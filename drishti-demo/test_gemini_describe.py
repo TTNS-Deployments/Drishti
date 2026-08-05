@@ -1,0 +1,58 @@
+"""Debug script — NOT part of the pipeline.
+
+Runs Stages 1-3 only (Frames, Timing, Describe) and prints each slot's
+description with its word budget — a fast way to check description quality
+and pacing without waiting on Narrate/Mix/Mux. Delegates to
+pipeline.describe.describe_scene_sequence(), so it exercises whatever
+provider config.DESCRIBE_PROVIDER + USE_MOCK currently select (real Gemini
+usage requires GEMINI_API_KEY in .env and DESCRIBE_PROVIDER=gemini).
+
+Usage:
+    .venv/bin/python3 test_gemini_describe.py samples/input.mp4 [samples/input.srt]
+"""
+
+import sys
+import tempfile
+from pathlib import Path
+
+import config
+from pipeline.describe import describe_scene_sequence
+from pipeline.frames import extract_scene_frames
+from pipeline.timing import build_timing_slots
+from pipeline.util import get_video_duration, word_budget
+
+
+def main():
+    if config.USE_MOCK:
+        print("USE_MOCK=true — this will print mock descriptions, not real ones", file=sys.stderr)
+    elif config.DESCRIBE_PROVIDER == "gemini" and not config.GEMINI_API_KEY:
+        print("DESCRIBE_PROVIDER=gemini but GEMINI_API_KEY is not set in .env", file=sys.stderr)
+        sys.exit(1)
+
+    video_path = sys.argv[1] if len(sys.argv) > 1 else "samples/input.mp4"
+    srt_path = sys.argv[2] if len(sys.argv) > 2 else None
+
+    with tempfile.TemporaryDirectory(prefix="gemini_test_") as tmp_dir:
+        tmp_dir = Path(tmp_dir)
+
+        frames = extract_scene_frames(video_path, tmp_dir / "frames")
+        video_duration = get_video_duration(video_path)
+        slots = build_timing_slots(video_path, frames, srt_path=srt_path, video_duration=video_duration)
+
+        print(f"{len(slots)} slot(s) found\n")
+        for slot in slots:
+            budget = word_budget(slot["max_duration"])
+            description = describe_scene_sequence(slot["frame_paths"], slot["max_duration"])
+            word_count = len(description.split())
+            flag = "OK" if word_count <= budget else "OVER BUDGET"
+
+            print(
+                f"[{slot['start']:.2f}s | {slot['max_duration']:.2f}s available | "
+                f"{len(slot['frame_paths'])} frame(s) | budget={budget}w | "
+                f"got={word_count}w | {flag}]"
+            )
+            print(f"  {description}\n")
+
+
+if __name__ == "__main__":
+    main()

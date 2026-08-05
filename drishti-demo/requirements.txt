@@ -1,0 +1,4 @@
+python-dotenv
+opencv-python-headless
+azure-cognitiveservices-speech
+openai
