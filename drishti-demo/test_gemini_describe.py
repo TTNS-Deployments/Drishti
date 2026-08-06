@@ -35,9 +35,12 @@ def main():
     with tempfile.TemporaryDirectory(prefix="gemini_test_") as tmp_dir:
         tmp_dir = Path(tmp_dir)
 
-        frames = extract_scene_frames(video_path, tmp_dir / "frames")
+        frames_dir = tmp_dir / "frames"
+        frames = extract_scene_frames(video_path, frames_dir)
         video_duration = get_video_duration(video_path)
-        slots = build_timing_slots(video_path, frames, srt_path=srt_path, video_duration=video_duration)
+        slots = build_timing_slots(
+            video_path, frames, srt_path=srt_path, video_duration=video_duration, frames_dir=frames_dir
+        )
 
         print(f"{len(slots)} slot(s) found\n")
         for slot in slots:

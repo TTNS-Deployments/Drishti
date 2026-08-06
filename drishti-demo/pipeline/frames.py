@@ -22,7 +22,7 @@ def extract_scene_frames(video_path, out_dir):
     frames = []
     for i, ts in enumerate(timestamps):
         frame_path = out_dir / f"scene_{i:03d}.jpg"
-        _extract_frame_at(video_path, ts, frame_path)
+        extract_frame_at(video_path, ts, frame_path)
         frames.append((ts, str(frame_path)))
 
     return frames
@@ -49,7 +49,7 @@ def _detect_scene_timestamps(video_path):
     return sorted(timestamps)
 
 
-def _extract_frame_at(video_path, timestamp, out_path):
+def extract_frame_at(video_path, timestamp, out_path):
     cmd = [
         "ffmpeg", "-y", "-loglevel", "error",
         "-ss", str(timestamp), "-i", str(video_path),

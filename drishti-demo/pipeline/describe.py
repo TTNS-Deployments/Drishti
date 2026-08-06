@@ -13,9 +13,18 @@ budgets the response to the time actually available for narration.
 
 import base64
 import itertools
+import re
+import time
 
 import config
 from pipeline.util import word_budget
+
+MAX_RETRIES = 5
+DEFAULT_RETRY_DELAY_SECONDS = 60  # used when the API doesn't tell us how long to wait
+RETRY_DELAY_BUFFER_SECONDS = 2  # small safety margin added to the API's suggested delay
+
+_RETRY_DELAY_RE = re.compile(r"retry[_ ]?delay['\"]?\s*[:=]\s*['\"]?(\d+(?:\.\d+)?)", re.IGNORECASE)
+_RETRY_IN_RE = re.compile(r"retry in ([\d.]+)s", re.IGNORECASE)
 
 _MOCK_PHRASES = [
     "Man walks toward window",
@@ -62,6 +71,42 @@ def describe_scene_sequence(frame_paths, max_duration, context=None):
     return _describe_real(frame_paths, max_duration, context)
 
 
+def _with_rate_limit_retry(call_fn):
+    """Call call_fn(), retrying on rate-limit errors from either provider.
+    Honors the API's own suggested retry delay when present in the error,
+    falling back to a fixed delay otherwise. Re-raises any non-rate-limit
+    error immediately, and re-raises the last error if retries run out."""
+    last_exc = None
+    for attempt in range(1, MAX_RETRIES + 1):
+        try:
+            return call_fn()
+        except Exception as exc:
+            if not _is_rate_limit_error(exc):
+                raise
+            last_exc = exc
+            delay = _extract_retry_delay(exc)
+            print(
+                f"      rate limited, waiting {delay:.0f}s before retry "
+                f"({attempt}/{MAX_RETRIES})..."
+            )
+            time.sleep(delay)
+    raise last_exc
+
+
+def _is_rate_limit_error(exc):
+    text = f"{type(exc).__name__} {exc}"
+    return "429" in text or "RESOURCE_EXHAUSTED" in text or "RateLimitError" in text
+
+
+def _extract_retry_delay(exc):
+    text = str(exc)
+    for pattern in (_RETRY_DELAY_RE, _RETRY_IN_RE):
+        match = pattern.search(text)
+        if match:
+            return float(match.group(1)) + RETRY_DELAY_BUFFER_SECONDS
+    return DEFAULT_RETRY_DELAY_SECONDS
+
+
 def _describe_mock(frame_paths, max_duration, context=None):
     budget = word_budget(max_duration)
     n_phrases = max(1, min(len(frame_paths), budget // 3, 4))
@@ -99,10 +144,12 @@ def _describe_real(frame_paths, max_duration, context=None):
         {"role": "user", "content": content},
     ]
 
-    response = client.chat.completions.create(
-        model=config.AZURE_OPENAI_DEPLOYMENT,
-        messages=messages,
-        max_completion_tokens=150,
+    response = _with_rate_limit_retry(
+        lambda: client.chat.completions.create(
+            model=config.AZURE_OPENAI_DEPLOYMENT,
+            messages=messages,
+            max_completion_tokens=150,
+        )
     )
     return response.choices[0].message.content.strip()
 
@@ -126,7 +173,9 @@ def _describe_gemini(frame_paths, max_duration, context=None):
             parts.append(types.Part.from_bytes(data=f.read(), mime_type="image/jpeg"))
 
     gemini_config = types.GenerateContentConfig(system_instruction=_SYSTEM_PROMPT)
-    response = client.models.generate_content(
-        model="gemini-flash-latest", contents=parts, config=gemini_config
+    response = _with_rate_limit_retry(
+        lambda: client.models.generate_content(
+            model="gemini-flash-latest", contents=parts, config=gemini_config
+        )
     )
     return response.text.strip()

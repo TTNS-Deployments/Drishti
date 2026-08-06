@@ -23,14 +23,17 @@ def run_pipeline(video_path, srt_path=None):
     with tempfile.TemporaryDirectory(prefix="drishti_") as tmp_dir:
         tmp_dir = Path(tmp_dir)
 
+        frames_dir = tmp_dir / "frames"
         print(f"[1/6] Frames: detecting scene changes in {video_path.name}...")
-        frames = extract_scene_frames(video_path, tmp_dir / "frames")
+        frames = extract_scene_frames(video_path, frames_dir)
         print(f"      -> found {len(frames)} scene(s)")
 
         print("[2/6] Timing: finding silent narration windows...")
         video_duration = get_video_duration(video_path)
-        slots = build_timing_slots(video_path, frames, srt_path=srt_path, video_duration=video_duration)
-        mode = "SRT gaps" if srt_path else "detected audio silence"
+        slots = build_timing_slots(
+            video_path, frames, srt_path=srt_path, video_duration=video_duration, frames_dir=frames_dir
+        )
+        mode = "SRT gaps" if srt_path else "detected non-speech (VAD)"
         print(f"      -> {len(slots)} slot(s) using {mode}")
 
         print("[3/6] Describe: generating descriptions for each slot...")

@@ -33,11 +33,14 @@ Output lands at `output/described_output.mp4`.
 ## Pipeline stages
 
 1. `pipeline/frames.py` — extract a frame per scene change (FFmpeg scene filter).
-2. `pipeline/timing.py` — find silent windows to narrate in: SRT gaps if given,
-   else audio silence detected directly from the track (or, if there's no
-   audio at all, the whole video counts as one silent window). Long windows
-   are capped and split; all scene-change frames inside a window are grouped
-   into one slot so Describe can narrate the whole stretch coherently.
+2. `pipeline/timing.py` — find non-dialogue windows to narrate in: SRT gaps if
+   given, else actual speech is detected directly from the audio with a
+   voice-activity model (Silero VAD, run via onnxruntime — see
+   `pipeline/models/silero_vad.onnx`), so narration correctly continues under
+   background music/noise and only pauses for real dialogue. If there's no
+   audio track at all, the whole video counts as one narratable window. Long
+   windows are capped and split; all scene-change frames inside a window are
+   grouped into one slot so Describe can narrate the whole stretch coherently.
 3. `pipeline/describe.py` — one budget-aware, multi-phrase narration per slot
    (GPT-5 vision or mock), sized to how many words actually fit in that
    slot's duration.
