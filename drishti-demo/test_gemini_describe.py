@@ -43,16 +43,21 @@ def main():
         )
 
         print(f"{len(slots)} slot(s) found\n")
+        narration_history = []
         for slot in slots:
             budget = word_budget(slot["max_duration"])
-            description = describe_scene_sequence(slot["frame_paths"], slot["max_duration"])
+            context = " ".join(narration_history) if narration_history else None
+            description, style = describe_scene_sequence(
+                slot["frame_paths"], slot["max_duration"], context=context
+            )
+            narration_history.append(description)
             word_count = len(description.split())
             flag = "OK" if word_count <= budget else "OVER BUDGET"
 
             print(
                 f"[{slot['start']:.2f}s | {slot['max_duration']:.2f}s available | "
                 f"{len(slot['frame_paths'])} frame(s) | budget={budget}w | "
-                f"got={word_count}w | {flag}]"
+                f"got={word_count}w | {flag} | style={style}]"
             )
             print(f"  {description}\n")
 

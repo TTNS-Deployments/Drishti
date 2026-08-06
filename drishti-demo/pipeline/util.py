@@ -5,6 +5,16 @@ import subprocess
 WORDS_PER_SECOND = 2.5
 WORD_BUDGET_HEADROOM = 0.85
 
+# Delivery styles en-US-AriaNeural supports via SSML <mstts:express-as>.
+# Shared between describe.py (constrains what the model may choose) and
+# narrate.py (validates before using it in SSML).
+ARIA_STYLES = (
+    "angry", "chat", "cheerful", "customerservice", "empathetic", "excited",
+    "friendly", "hopeful", "narration-professional", "newscast-casual",
+    "newscast-formal", "sad", "shouting", "terrified", "unfriendly", "whispering",
+)
+DEFAULT_NARRATION_STYLE = "narration-professional"
+
 
 def word_budget(duration):
     """Approximate how many spoken words fit in `duration` seconds, with

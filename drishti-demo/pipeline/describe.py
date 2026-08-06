@@ -8,16 +8,22 @@ signature and return type so downstream stages never branch on any of this.
 
 A slot may span several scene changes within one silent stretch, so
 describe_scene_sequence() takes all of that stretch's frames at once and
-budgets the response to the time actually available for narration.
+budgets the response to the time actually available for narration. It
+returns (narration_text, delivery_style) — the model picks a delivery style
+from ARIA_STYLES matching the scene's mood (e.g. "whispering" for a tense
+close-up, "narration-professional" as the neutral default), which
+narrate.py uses to voice the line accordingly when the configured voice
+supports it.
 """
 
 import base64
 import itertools
+import json
 import re
 import time
 
 import config
-from pipeline.util import word_budget
+from pipeline.util import ARIA_STYLES, DEFAULT_NARRATION_STYLE, word_budget
 
 MAX_RETRIES = 5
 DEFAULT_RETRY_DELAY_SECONDS = 60  # used when the API doesn't tell us how long to wait
@@ -39,6 +45,7 @@ _MOCK_PHRASES = [
     "Door creaks open slowly",
 ]
 _mock_cycle = itertools.cycle(_MOCK_PHRASES)
+_MOCK_STYLES = itertools.cycle(["narration-professional", "whispering", "terrified", "sad"])
 
 # Stable behavioral rules — how the model should describe, regardless of any
 # one call's frames or budget. Kept separate from the per-call user prompt so
@@ -55,7 +62,19 @@ _SYSTEM_PROMPT = (
     "(e.g. 'glares angrily', 'smiles') if it is clearly visible, but never "
     "invent emotions, thoughts, dialogue, or context that isn't visibly "
     "shown. Each request tells you exactly how many words you have "
-    "available for that sequence — stay at or under that budget."
+    "available for that sequence — stay at or under that budget.\n\n"
+    "Each request may include Context: the narration already spoken earlier "
+    "in this same video. Stay consistent with it — if it already identified "
+    "someone (e.g. 'a young woman'), keep referring to that same person the "
+    "same way rather than switching to 'the girl' or 'she' in a way that "
+    "reads as a different person; only introduce a new identity if the "
+    "frames clearly show someone new.\n\n"
+    "Also choose ONE delivery style for the narrator, matching the mood of "
+    "the scene, from exactly this list: " + ", ".join(ARIA_STYLES) + ". "
+    "Use 'narration-professional' when nothing more specific fits.\n\n"
+    "Respond with ONLY compact JSON on a single line, no markdown fences, "
+    "no extra commentary: "
+    '{"style": "<one from the list>", "narration": "<the narration text>"}'
 )
 
 # Per-call specifics — what varies from one slot to the next.
@@ -63,12 +82,34 @@ _USER_PROMPT_TEMPLATE = "You have about {budget} words of narration time for thi
 
 
 def describe_scene_sequence(frame_paths, max_duration, context=None):
-    """Return a short, budget-aware narration covering frame_paths."""
+    """Return (narration_text, delivery_style) for this window's frames."""
     if config.USE_MOCK:
         return _describe_mock(frame_paths, max_duration, context)
     if config.DESCRIBE_PROVIDER == "gemini":
         return _describe_gemini(frame_paths, max_duration, context)
     return _describe_real(frame_paths, max_duration, context)
+
+
+def _parse_description_response(raw_text):
+    """Parse the model's {"style", "narration"} JSON, tolerating markdown
+    code fences and falling back to (raw text, default style) if the
+    response isn't valid JSON — a malformed reply shouldn't crash the run."""
+    text = raw_text.strip()
+    if text.startswith("```"):
+        text = text.strip("`").strip()
+        if text.lower().startswith("json"):
+            text = text[4:].strip()
+
+    try:
+        data = json.loads(text)
+        narration = str(data.get("narration", "")).strip()
+        style = str(data.get("style", "")).strip().lower()
+        if narration:
+            return narration, style if style in ARIA_STYLES else DEFAULT_NARRATION_STYLE
+    except (json.JSONDecodeError, AttributeError):
+        pass
+
+    return text, DEFAULT_NARRATION_STYLE
 
 
 def _with_rate_limit_retry(call_fn):
@@ -111,7 +152,7 @@ def _describe_mock(frame_paths, max_duration, context=None):
     budget = word_budget(max_duration)
     n_phrases = max(1, min(len(frame_paths), budget // 3, 4))
     phrases = [next(_mock_cycle) for _ in range(n_phrases)]
-    return ". ".join(phrases) + "."
+    return ". ".join(phrases) + ".", next(_MOCK_STYLES)
 
 
 def _describe_real(frame_paths, max_duration, context=None):
@@ -151,7 +192,7 @@ def _describe_real(frame_paths, max_duration, context=None):
             max_completion_tokens=150,
         )
     )
-    return response.choices[0].message.content.strip()
+    return _parse_description_response(response.choices[0].message.content)
 
 
 def _describe_gemini(frame_paths, max_duration, context=None):
@@ -178,4 +219,4 @@ def _describe_gemini(frame_paths, max_duration, context=None):
             model="gemini-flash-latest", contents=parts, config=gemini_config
         )
     )
-    return response.text.strip()
+    return _parse_description_response(response.text)

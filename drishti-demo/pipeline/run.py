@@ -5,7 +5,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from pipeline.describe import describe_scene_sequence
+from pipeline.describe import _is_rate_limit_error, describe_scene_sequence
 from pipeline.frames import extract_scene_frames
 from pipeline.mix import mix_and_mux
 from pipeline.narrate import fit_to_duration, narrate
@@ -37,17 +37,39 @@ def run_pipeline(video_path, srt_path=None):
         print(f"      -> {len(slots)} slot(s) using {mode}")
 
         print("[3/6] Describe: generating descriptions for each slot...")
+        narration_history = []
+        described_slots = []
         for slot in slots:
-            slot["description"] = describe_scene_sequence(slot["frame_paths"], slot["max_duration"])
+            context = " ".join(narration_history) if narration_history else None
+            try:
+                slot["description"], slot["style"] = describe_scene_sequence(
+                    slot["frame_paths"], slot["max_duration"], context=context
+                )
+            except Exception as exc:
+                if not _is_rate_limit_error(exc):
+                    raise
+                print(
+                    f"      Describe quota exhausted after {len(described_slots)}/{len(slots)} "
+                    f"slot(s) — continuing with what's already described."
+                )
+                break
+            narration_history.append(slot["description"])
+            described_slots.append(slot)
             print(
                 f"      -> {slot['start']:.2f}s ({len(slot['frame_paths'])} frame(s), "
-                f"{slot['max_duration']:.2f}s available): {slot['description']}"
+                f"{slot['max_duration']:.2f}s available, style={slot['style']}): {slot['description']}"
             )
+
+        if not described_slots:
+            raise RuntimeError("No slots were successfully described — nothing to narrate.")
+        slots = described_slots
 
         print("[4/6] Narrate: synthesizing narration audio for each slot...")
         audio_dir = tmp_dir / "narration"
         for i, slot in enumerate(slots):
-            audio_path, duration = narrate(slot["description"], audio_dir / f"slot_{i:03d}.wav")
+            audio_path, duration = narrate(
+                slot["description"], audio_dir / f"slot_{i:03d}.wav", style=slot["style"]
+            )
             if duration > slot["max_duration"]:
                 original_duration = duration
                 audio_path, duration, was_trimmed = fit_to_duration(
