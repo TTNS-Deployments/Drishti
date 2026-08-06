@@ -44,11 +44,17 @@ def main():
 
         print(f"{len(slots)} slot(s) found\n")
         narration_history = []
-        for slot in slots:
+        for i, slot in enumerate(slots):
             budget = word_budget(slot["max_duration"])
             context = " ".join(narration_history) if narration_history else None
+            context_frames = []
+            if i > 0:
+                context_frames.append(slots[i - 1]["frame_paths"][-1])
+            if i + 1 < len(slots):
+                context_frames.append(slots[i + 1]["frame_paths"][0])
             description, style = describe_scene_sequence(
-                slot["frame_paths"], slot["max_duration"], context=context
+                slot["frame_paths"], slot["max_duration"],
+                context=context, context_frame_paths=context_frames or None,
             )
             narration_history.append(description)
             word_count = len(description.split())

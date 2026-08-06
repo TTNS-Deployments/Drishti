@@ -52,23 +52,38 @@ _MOCK_STYLES = itertools.cycle(["narration-professional", "whispering", "terrifi
 # style/scope rules apply consistently rather than being re-argued each time.
 _SYSTEM_PROMPT = (
     "You write audio-description narration for blind and low-vision viewers "
-    "of a video. Each request shows you consecutive key frames from one "
+    "of a video, in a flowing, cinematic storytelling voice — not a flat "
+    "list of facts. Each request shows you consecutive key frames from one "
     "continuous silent stretch of the video (no dialogue is playing during "
-    "that stretch). Describe what happens across the frames as a sequence "
-    "of short, present-tense phrases — telegraphic style, not full "
-    "sentences. Focus only on visually salient actions, movement, and scene "
-    "changes; ignore incidental background detail that doesn't aid "
-    "understanding. You may name a facial expression or body-language cue "
-    "(e.g. 'glares angrily', 'smiles') if it is clearly visible, but never "
-    "invent emotions, thoughts, dialogue, or context that isn't visibly "
-    "shown. Each request tells you exactly how many words you have "
-    "available for that sequence — stay at or under that budget.\n\n"
+    "that stretch). Narrate what happens across the frames as connected, "
+    "present-tense sentences that read like a story being told aloud, using "
+    "natural connectors ('as', 'then', 'when') to link actions and build "
+    'momentum — for example: "As she walks down the dimly lit street, she '
+    'sees a man and stops." Do not write a telegraphic list of disconnected '
+    'phrases like "Woman walks. Sees man. Stops."\n\n'
+    "Stay strictly accurate: describe only what is visibly shown. You may "
+    "lean into mood the scene visibly supports (lighting, empty space, a "
+    "character's posture or expression) and name a facial expression or "
+    "body-language cue if clearly visible (e.g. 'glares angrily', 'smiles'), "
+    "but never invent emotions, thoughts, dialogue, or plot points that "
+    "aren't visibly shown. Each request tells you exactly how many words "
+    "you have available for that sequence — stay at or under that budget, "
+    "choosing words that carry weight rather than padding.\n\n"
     "Each request may include Context: the narration already spoken earlier "
-    "in this same video. Stay consistent with it — if it already identified "
-    "someone (e.g. 'a young woman'), keep referring to that same person the "
-    "same way rather than switching to 'the girl' or 'she' in a way that "
-    "reads as a different person; only introduce a new identity if the "
-    "frames clearly show someone new.\n\n"
+    "in this same video. Continue the story naturally from there, keeping "
+    "the same tone, and stay consistent about who's who — if it already "
+    "identified someone (e.g. 'a young woman'), keep referring to that same "
+    "person the same way rather than switching to 'the girl' or an "
+    "ambiguous 'she' that reads as a different person; only introduce a new "
+    "identity if the frames clearly show someone new.\n\n"
+    "Some requests also include a couple of reference frames from just "
+    "before or after this segment, clearly labeled as reference-only. Use "
+    "them purely to recognize a recurring person or object across a cut — "
+    "for example, if this segment shows only a hand holding something, a "
+    "reference frame showing that same person's face lets you say 'she "
+    "holds...' instead of the vaguer 'a hand holds...'. Never narrate "
+    "anything that happens only in a reference frame; they exist solely to "
+    "identify continuity, not to add new events.\n\n"
     "Also choose ONE delivery style for the narrator, matching the mood of "
     "the scene, from exactly this list: " + ", ".join(ARIA_STYLES) + ". "
     "Use 'narration-professional' when nothing more specific fits.\n\n"
@@ -81,13 +96,19 @@ _SYSTEM_PROMPT = (
 _USER_PROMPT_TEMPLATE = "You have about {budget} words of narration time for this sequence."
 
 
-def describe_scene_sequence(frame_paths, max_duration, context=None):
-    """Return (narration_text, delivery_style) for this window's frames."""
+def describe_scene_sequence(frame_paths, max_duration, context=None, context_frame_paths=None):
+    """Return (narration_text, delivery_style) for this window's frames.
+
+    context_frame_paths: optional frames from just before/after this window,
+    passed as reference-only images so the model can visually confirm a
+    recurring person/object across a cut (e.g. whose hand is in frame) even
+    when this window's own frames don't show enough to identify them.
+    """
     if config.USE_MOCK:
         return _describe_mock(frame_paths, max_duration, context)
     if config.DESCRIBE_PROVIDER == "gemini":
-        return _describe_gemini(frame_paths, max_duration, context)
-    return _describe_real(frame_paths, max_duration, context)
+        return _describe_gemini(frame_paths, max_duration, context, context_frame_paths)
+    return _describe_real(frame_paths, max_duration, context, context_frame_paths)
 
 
 def _parse_description_response(raw_text):
@@ -155,7 +176,13 @@ def _describe_mock(frame_paths, max_duration, context=None):
     return ". ".join(phrases) + ".", next(_MOCK_STYLES)
 
 
-def _describe_real(frame_paths, max_duration, context=None):
+def _image_content_block(frame_path):
+    with open(frame_path, "rb") as f:
+        image_b64 = base64.b64encode(f.read()).decode("utf-8")
+    return {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{image_b64}"}}
+
+
+def _describe_real(frame_paths, max_duration, context=None, context_frame_paths=None):
     # NOTE: api_version and the max_completion_tokens param name are our best
     # guess for a GPT-5 Azure deployment as of this writing — untestable until
     # real keys exist. Re-verify both against Azure's current docs then.
@@ -173,12 +200,11 @@ def _describe_real(frame_paths, max_duration, context=None):
         prompt += f"\nContext: {context}"
 
     content = [{"type": "text", "text": prompt}]
-    for frame_path in frame_paths:
-        with open(frame_path, "rb") as f:
-            image_b64 = base64.b64encode(f.read()).decode("utf-8")
-        content.append(
-            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{image_b64}"}}
-        )
+    if context_frame_paths:
+        content.append({"type": "text", "text": "Reference frames (identity only, do not narrate):"})
+        content.extend(_image_content_block(p) for p in context_frame_paths)
+        content.append({"type": "text", "text": "Frames to narrate:"})
+    content.extend(_image_content_block(p) for p in frame_paths)
 
     messages = [
         {"role": "system", "content": _SYSTEM_PROMPT},
@@ -195,7 +221,7 @@ def _describe_real(frame_paths, max_duration, context=None):
     return _parse_description_response(response.choices[0].message.content)
 
 
-def _describe_gemini(frame_paths, max_duration, context=None):
+def _describe_gemini(frame_paths, max_duration, context=None, context_frame_paths=None):
     """Temporary stand-in for _describe_real while Azure OpenAI quota is
     being sorted out. Same prompts, same budget logic, different provider."""
     from google import genai
@@ -203,15 +229,21 @@ def _describe_gemini(frame_paths, max_duration, context=None):
 
     client = genai.Client(api_key=config.GEMINI_API_KEY)
 
+    def image_part(frame_path):
+        with open(frame_path, "rb") as f:
+            return types.Part.from_bytes(data=f.read(), mime_type="image/jpeg")
+
     budget = word_budget(max_duration)
     prompt = _USER_PROMPT_TEMPLATE.format(budget=budget)
     if context:
         prompt += f"\nContext: {context}"
 
     parts = [prompt]
-    for frame_path in frame_paths:
-        with open(frame_path, "rb") as f:
-            parts.append(types.Part.from_bytes(data=f.read(), mime_type="image/jpeg"))
+    if context_frame_paths:
+        parts.append("Reference frames (identity only, do not narrate):")
+        parts.extend(image_part(p) for p in context_frame_paths)
+        parts.append("Frames to narrate:")
+    parts.extend(image_part(p) for p in frame_paths)
 
     gemini_config = types.GenerateContentConfig(system_instruction=_SYSTEM_PROMPT)
     response = _with_rate_limit_retry(

@@ -39,11 +39,17 @@ def run_pipeline(video_path, srt_path=None):
         print("[3/6] Describe: generating descriptions for each slot...")
         narration_history = []
         described_slots = []
-        for slot in slots:
+        for i, slot in enumerate(slots):
             context = " ".join(narration_history) if narration_history else None
+            context_frames = []
+            if i > 0:
+                context_frames.append(slots[i - 1]["frame_paths"][-1])
+            if i + 1 < len(slots):
+                context_frames.append(slots[i + 1]["frame_paths"][0])
             try:
                 slot["description"], slot["style"] = describe_scene_sequence(
-                    slot["frame_paths"], slot["max_duration"], context=context
+                    slot["frame_paths"], slot["max_duration"],
+                    context=context, context_frame_paths=context_frames or None,
                 )
             except Exception as exc:
                 if not _is_rate_limit_error(exc):
