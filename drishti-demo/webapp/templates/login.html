@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}Sign in{% endblock %}
+{% block main_class %}login-main{% endblock %}
+{% block content %}
+<section class="intro" aria-labelledby="login-headline">
+  <span class="eyebrow-pill">{{ line("award") }}Award-winning · AI audio description</span>
+  <h1 id="login-headline">Every scene, <span>heard.</span></h1>
+  <p>Drishti watches a video, finds the pauses between dialogue and narrates what's on screen, so blind and low-vision viewers can follow the story.</p>
+  <div class="intro-chips" aria-label="What Drishti does">
+    <span class="intro-chip">{{ hex("scene") }}Scene detection</span>
+    <span class="intro-chip">{{ hex("timing") }}Dialogue-aware timing</span>
+    <span class="intro-chip">{{ hex("describe") }}Story-style narration</span>
+    <span class="intro-chip">{{ hex("speak") }}Expressive neural voice</span>
+  </div>
+</section>
+
+<section class="card login-card" aria-labelledby="signin-title">
+  <div class="card-head">
+    <h2 id="signin-title">Sign in</h2>
+    <p>Enter your username and password to continue.</p>
+  </div>
+  <form class="form" method="post" action="{{ url_for('login') }}" id="login-form" novalidate>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="next" value="{{ next }}">
+    <div class="field">
+      <label for="username">Username</label>
+      <div class="input-wrap">
+        {{ line("user", "input-icon") }}
+        <input class="input" id="username" name="username" type="text" autocomplete="username"
+               placeholder="Enter your username" value="{{ username }}" autofocus
+               {% if error %}aria-invalid="true" aria-describedby="login-error"{% endif %}>
+      </div>
+    </div>
+    <div class="field">
+      <label for="password">Password</label>
+      <div class="input-wrap">
+        {{ line("lock", "input-icon") }}
+        <input class="input has-toggle" id="password" name="password" type="password" autocomplete="current-password"
+               placeholder="Enter your password"
+               {% if error %}aria-invalid="true" aria-describedby="login-error"{% endif %}>
+        <button class="toggle" id="pw-toggle" type="button" aria-label="Show password" aria-pressed="false">
+          {{ line("eye", "eye") }}{{ line("eye-off", "eye-off") }}
+        </button>
+      </div>
+    </div>
+    {% if error %}<p class="error" id="login-error" role="alert">{{ error }}</p>{% endif %}
+    <button class="cta" type="submit">Log in {{ line("arrow-right") }}</button>
+  </form>
+  {% if not configured %}<p class="note">Sign-in is not configured on this server yet.</p>{% endif %}
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/login.js') }}" defer></script>{% endblock %}

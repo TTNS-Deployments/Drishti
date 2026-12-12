@@ -1,0 +1,117 @@
+{% extends "base.html" %}
+{% from "_status.html" import status_chip %}
+{% block title %}Studio{% endblock %}
+{% block content %}
+<p class="eyebrow">Studio</p>
+<h1 class="page-title">Describe a video</h1>
+<p class="page-sub">Upload a clip. Drishti narrates what's on screen in the gaps between dialogue and mixes it into the soundtrack.</p>
+
+<div class="studio-grid">
+  <section class="card upload-card" aria-labelledby="upload-title">
+    <h2 id="upload-title" class="card-title">New video</h2>
+    <form id="upload-form" class="form" action="{{ url_for('create_job') }}" method="post" enctype="multipart/form-data" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+      <div class="dropzone" id="dropzone">
+        <input class="dropzone-input" id="video" name="video" type="file"
+               accept="video/mp4,video/quicktime,video/x-matroska,video/webm,.mp4,.mov,.m4v,.mkv,.webm"
+               aria-describedby="video-hint">
+        <label for="video" class="dropzone-label">
+          <span class="dropzone-icon">{{ line("upload") }}</span>
+          <span class="dropzone-text"><strong>Drop a video here</strong> or <span class="link-like">browse</span></span>
+          <span class="dropzone-hint" id="video-hint">MP4, MOV, MKV or WebM · up to {{ max_upload_mb }} MB and {{ max_video_minutes }} minutes</span>
+        </label>
+        <div class="file-pill" id="file-pill" hidden>
+          {{ line("film") }}
+          <span class="file-meta"><span class="file-name" id="file-name"></span><span class="file-size" id="file-size"></span></span>
+          <button type="button" class="icon-btn" id="file-clear" aria-label="Remove the selected video">{{ line("x") }}</button>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="title">Title <span class="optional">(optional)</span></label>
+        <input class="input plain" id="title" name="title" type="text" maxlength="120" placeholder="Defaults to the file name">
+      </div>
+
+      <details class="more">
+        <summary>{{ line("captions") }}Subtitles <span class="optional">(optional)</span></summary>
+        <div class="field">
+          <label for="srt">SRT file</label>
+          <input class="file-input" id="srt" name="srt" type="file" accept=".srt" aria-describedby="srt-hint">
+          <p class="hint" id="srt-hint">With subtitles, Drishti narrates in the gaps between them. Without, it detects speech in the audio itself.</p>
+        </div>
+      </details>
+
+      <div class="upload-progress" id="upload-progress" hidden>
+        <div class="bar"><span class="bar-fill" id="upload-bar"></span></div>
+        <p class="hint" id="upload-status" aria-live="polite">Uploading…</p>
+      </div>
+      <p class="error" id="upload-error" role="alert" hidden></p>
+      <button class="cta" type="submit" id="upload-submit">Generate audio description {{ line("arrow-right") }}</button>
+    </form>
+  </section>
+
+  <section class="card how-card" aria-labelledby="how-title">
+    <h2 id="how-title" class="card-title">How it works</h2>
+    <ol class="steps">
+      <li>{{ hex("scene") }}<div><strong>Watch</strong><span>Finds every scene change and keeps a key frame for each.</span></div></li>
+      <li>{{ hex("timing") }}<div><strong>Listen</strong><span>Detects speech in the audio and keeps the pauses, even under music.</span></div></li>
+      <li>{{ hex("describe") }}<div><strong>Describe</strong><span>A vision model writes one line per shot, timed to when it appears, and keeps characters consistent.</span></div></li>
+      <li>{{ hex("speak") }}<div><strong>Speak</strong><span>An expressive voice reads it, taking the mood from the words, while the soundtrack dips underneath.</span></div></li>
+    </ol>
+  </section>
+</div>
+
+{% if featured %}
+<section class="section" aria-labelledby="featured-title">
+  <div class="section-head">
+    <h2 id="featured-title" class="section-title">Featured</h2>
+  </div>
+  <a class="feature" href="{{ url_for('job_page', job_id=featured.id) }}">
+    <span class="feature-media">
+      {% if featured.has_poster %}<img src="{{ url_for('media', job_id=featured.id, kind='poster') }}" alt="" loading="lazy">{% endif %}
+      <span class="play-badge">{{ line("play") }}</span>
+      <span class="duration">{{ featured.video_duration|clock }}</span>
+    </span>
+    <span class="feature-body">
+      <span class="eyebrow-pill">{{ line("award") }}Prize-winning entry</span>
+      <span class="feature-title">{{ featured.title }}</span>
+      <span class="feature-text">The clip that won. Watch it as a blind viewer would hear it, then switch to the original to compare.</span>
+      <span class="tile-open blue">Watch the demo {{ line("arrow-right") }}</span>
+    </span>
+  </a>
+</section>
+{% endif %}
+
+<section class="section" aria-labelledby="library-title">
+  <div class="section-head">
+    <h2 id="library-title" class="section-title">Your videos</h2>
+    {% if jobs %}<span class="count">{{ jobs|length }}</span>{% endif %}
+  </div>
+  {% if jobs %}
+  <ul class="video-grid" role="list">
+    {% for job in jobs %}
+    <li>
+      <a class="video-tile" href="{{ url_for('job_page', job_id=job.id) }}"
+         {% if job.status in ("queued", "running") %}data-poll="{{ url_for('job_status', job_id=job.id) }}"{% endif %}>
+        <span class="video-thumb">
+          {% if job.has_poster %}<img src="{{ url_for('media', job_id=job.id, kind='poster') }}" alt="" loading="lazy">{% else %}{{ line("film", "thumb-fallback") }}{% endif %}
+          <span class="duration">{{ job.video_duration|clock }}</span>
+        </span>
+        <span class="video-info">
+          <span class="video-title">{{ job.title }}</span>
+          <span class="video-meta">{{ status_chip(job) }}<span class="muted">{{ job.created_at|when }}</span></span>
+        </span>
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <div class="empty">
+    {{ hex("drishti", "empty-ico") }}
+    <p><strong>No videos yet.</strong> Upload one above and it will appear here.</p>
+  </div>
+  {% endif %}
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/studio.js') }}" defer></script>{% endblock %}

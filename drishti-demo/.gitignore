@@ -6,3 +6,5 @@ __pycache__/
 *.tmp
 .pipeline_tmp/
 .venv/
+.localdata/
+build/

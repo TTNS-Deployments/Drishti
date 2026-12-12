@@ -1,6 +1,14 @@
+# Pipeline
 python-dotenv
-opencv-python-headless
-azure-cognitiveservices-speech
-openai
+requests
+azure-identity
+openai>=2.0
+google-genai
 onnxruntime
 numpy
+imageio-ffmpeg
+
+# Web app
+flask>=3.1
+gunicorn
+azure-storage-blob

@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}{{ "Not found" if code == 404 else "Error" }}{% endblock %}
+{% block content %}
+<a class="ghost-btn back" href="{{ url_for('studio') }}">{{ line("arrow-left") }}Back to studio</a>
+<p class="eyebrow error-eyebrow">Error {{ code }}</p>
+<h1 class="page-title">{{ "We couldn't find that page" if code == 404 else "Something went wrong" }}</h1>
+<p class="page-sub">{{ message if code != 404 else "The video may have been deleted." }}</p>
+{% endblock %}

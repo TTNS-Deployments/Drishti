@@ -1,19 +1,20 @@
-"""Stage 3: describe a silent window's sequence of frames for a blind viewer.
+"""Stage 3: write the narration for each silent window, one line per beat.
 
 USE_MOCK selects between a real vision-model call and a mock that returns
 canned short phrases. When real, config.DESCRIBE_PROVIDER picks Azure OpenAI
-(GPT-5 vision, the spec'd production path) or Gemini (a temporary stand-in
-while Azure OpenAI quota is being sorted out). All paths share the same
-signature and return type so downstream stages never branch on any of this.
+(GPT-5.6 through the Responses API, the production path) or Gemini (a
+fallback for local testing). All paths share the same signature and return
+type so downstream stages never branch on any of this.
 
-A slot may span several scene changes within one silent stretch, so
-describe_scene_sequence() takes all of that stretch's frames at once and
-budgets the response to the time actually available for narration. It
-returns (narration_text, delivery_style) — the model picks a delivery style
-from ARIA_STYLES matching the scene's mood (e.g. "whispering" for a tense
-close-up, "narration-professional" as the neutral default), which
-narrate.py uses to voice the line accordingly when the configured voice
-supports it.
+Timing splits each silent window into beats (roughly one per shot). One
+request per window shows the model every beat's frames, labelled by scene
+number with its own word budget, and gets back one line per scene. A line is
+spoken when its beat starts, so it must describe only that beat's frames; it
+may be empty when nothing new happens, which leaves the soundtrack alone.
+
+Each line also carries a delivery style from ARIA_STYLES. HD voices ignore it
+(they infer emotion from the words themselves); the older AriaNeural voice
+uses it through SSML express-as.
 """
 
 import base64
@@ -28,109 +29,188 @@ from pipeline.util import ARIA_STYLES, DEFAULT_NARRATION_STYLE, word_budget
 MAX_RETRIES = 5
 DEFAULT_RETRY_DELAY_SECONDS = 60  # used when the API doesn't tell us how long to wait
 RETRY_DELAY_BUFFER_SECONDS = 2  # small safety margin added to the API's suggested delay
+MIN_LINE_WORDS = 3  # a beat whose budget is below this gets no line
 
 _RETRY_DELAY_RE = re.compile(r"retry[_ ]?delay['\"]?\s*[:=]\s*['\"]?(\d+(?:\.\d+)?)", re.IGNORECASE)
 _RETRY_IN_RE = re.compile(r"retry in ([\d.]+)s", re.IGNORECASE)
+_RETRY_AFTER_RE = re.compile(r"retry after (\d+(?:\.\d+)?) seconds?", re.IGNORECASE)
 
 _MOCK_PHRASES = [
-    "Man walks toward window",
-    "Scene shifts to a street",
+    "A man walks toward the window",
+    "The scene shifts to a busy street",
     "Two people sit at a table",
-    "Car pulls up outside",
-    "Camera pans across the landscape",
-    "Woman turns sharply",
-    "Figure steps closer",
-    "Man steps back",
+    "A car pulls up outside",
+    "The camera pans across the hills",
+    "A woman turns sharply",
+    "A figure steps closer",
+    "He steps back",
     "Lights flicker overhead",
-    "Door creaks open slowly",
+    "The door creaks slowly open",
 ]
 _mock_cycle = itertools.cycle(_MOCK_PHRASES)
-_MOCK_STYLES = itertools.cycle(["narration-professional", "whispering", "terrified", "sad"])
+_MOCK_STYLES = itertools.cycle(["narration-professional", "whispering", "narration-professional", "sad"])
 
 # Stable behavioral rules — how the model should describe, regardless of any
 # one call's frames or budget. Kept separate from the per-call user prompt so
 # style/scope rules apply consistently rather than being re-argued each time.
 _SYSTEM_PROMPT = (
     "You write audio-description narration for blind and low-vision viewers "
-    "of a video, in a flowing, cinematic storytelling voice — not a flat "
-    "list of facts. Each request shows you consecutive key frames from one "
-    "continuous silent stretch of the video (no dialogue is playing during "
-    "that stretch). Narrate what happens across the frames as connected, "
-    "present-tense sentences that read like a story being told aloud, using "
-    "natural connectors ('as', 'then', 'when') to link actions and build "
-    'momentum — for example: "As she walks down the dimly lit street, she '
-    'sees a man and stops." Do not write a telegraphic list of disconnected '
-    'phrases like "Woman walks. Sees man. Stops."\n\n'
-    "Stay strictly accurate: describe only what is visibly shown. You may "
-    "lean into mood the scene visibly supports (lighting, empty space, a "
-    "character's posture or expression) and name a facial expression or "
-    "body-language cue if clearly visible (e.g. 'glares angrily', 'smiles'), "
-    "but never invent emotions, thoughts, dialogue, or plot points that "
-    "aren't visibly shown. Each request tells you exactly how many words "
-    "you have available for that sequence — stay at or under that budget, "
-    "choosing words that carry weight rather than padding.\n\n"
-    "Each request may include Context: the narration already spoken earlier "
-    "in this same video. Continue the story naturally from there, keeping "
-    "the same tone, and stay consistent about who's who — if it already "
-    "identified someone (e.g. 'a young woman'), keep referring to that same "
-    "person the same way rather than switching to 'the girl' or an "
-    "ambiguous 'she' that reads as a different person; only introduce a new "
-    "identity if the frames clearly show someone new.\n\n"
-    "Some requests also include a couple of reference frames from just "
-    "before or after this segment, clearly labeled as reference-only. Use "
-    "them purely to recognize a recurring person or object across a cut — "
-    "for example, if this segment shows only a hand holding something, a "
-    "reference frame showing that same person's face lets you say 'she "
-    "holds...' instead of the vaguer 'a hand holds...'. Never narrate "
-    "anything that happens only in a reference frame; they exist solely to "
-    "identify continuity, not to add new events.\n\n"
-    "Also choose ONE delivery style for the narrator, matching the mood of "
-    "the scene, from exactly this list: " + ", ".join(ARIA_STYLES) + ". "
-    "Use 'narration-professional' when nothing more specific fits.\n\n"
-    "Respond with ONLY compact JSON on a single line, no markdown fences, "
-    "no extra commentary: "
-    '{"style": "<one from the list>", "narration": "<the narration text>"}'
+    "of a video. Your lines are performed by an expressive human-sounding "
+    "narrator who takes the emotion from the words, so write the way a good "
+    "storyteller speaks: flowing, present tense, concrete, with natural "
+    "connectors ('as', 'then', 'when') rather than a telegraphic list. Let the "
+    "mood live in word choice and rhythm: short, clipped sentences for tension, "
+    "longer ones for calm. Use plain punctuation; no exclamation marks, no "
+    "ellipses for effect, no quotation marks.\n\n"
+    "Each request covers one stretch of the video with no dialogue, split into "
+    "numbered scenes in time order. For every scene you get its frames and a "
+    "word budget. Write one line per scene. A line is spoken at the moment its "
+    "scene begins, so it must describe ONLY what that scene's frames show: "
+    "never mention something that only appears in a later scene, and never "
+    "re-describe an earlier one. Stay at or under each scene's word budget; "
+    "shorter is better than padded. If a scene adds nothing new worth saying "
+    "(the same shot continues, or its budget is tiny), return an empty "
+    "narration for it so the soundtrack can breathe.\n\n"
+    "Stay strictly accurate: describe only what is visibly shown. You may name "
+    "mood the image supports (lighting, posture, a clearly visible expression), "
+    "but never invent emotions, thoughts, dialogue, names, or plot. Read "
+    "on-screen text aloud only when it matters to the story.\n\n"
+    "A request may include Context: the narration already spoken earlier in "
+    "this video. Continue the story from there, and stay consistent about "
+    "who's who: if someone was introduced as 'a young woman', keep calling her "
+    "that (or 'she' when unambiguous) rather than switching to 'the girl'. Only "
+    "introduce a new identity if the frames clearly show someone new.\n\n"
+    "A request may also include reference frames from just before or after "
+    "this stretch, labeled as reference-only. Use them only to recognize a "
+    "recurring person or object across a cut (for example, whose hand is in "
+    "frame). Never narrate anything that appears only in a reference frame.\n\n"
+    "For each line also choose one delivery style from exactly this list: "
+    + ", ".join(ARIA_STYLES) + ". Use 'narration-professional' unless the "
+    "scene clearly calls for something else."
 )
 
-# Per-call specifics — what varies from one slot to the next.
-_USER_PROMPT_TEMPLATE = "You have about {budget} words of narration time for this sequence."
+# Structured output for the Responses API: one entry per scene, each with a
+# style the AriaNeural voice can perform. Strict mode needs every field required.
+_NARRATION_FORMAT = {
+    "type": "json_schema",
+    "name": "audio_description",
+    "strict": True,
+    "schema": {
+        "type": "object",
+        "properties": {
+            "lines": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "scene": {"type": "integer"},
+                        "style": {"type": "string", "enum": list(ARIA_STYLES)},
+                        "narration": {"type": "string"},
+                    },
+                    "required": ["scene", "style", "narration"],
+                    "additionalProperties": False,
+                },
+            }
+        },
+        "required": ["lines"],
+        "additionalProperties": False,
+    },
+}
+
+# For providers without a schema parameter (Gemini), the same shape in words.
+_JSON_INSTRUCTION = (
+    'Respond with ONLY compact JSON, no markdown fences: {"lines": [{"scene": <number>, '
+    '"style": "<one from the list>", "narration": "<the line, or empty>"}, ...]} '
+    "with exactly one entry per scene."
+)
 
 
-def describe_scene_sequence(frame_paths, max_duration, context=None, context_frame_paths=None):
-    """Return (narration_text, delivery_style) for this window's frames.
+def beat_budget(beat):
+    """Words the line for this beat may use (0 means: no line)."""
+    duration = beat["end"] - beat["start"]
+    budget = word_budget(duration, config.NARRATION_DENSITY)
+    if duration * config.NARRATION_DENSITY < 1.0:
+        return 0
+    return budget if budget >= MIN_LINE_WORDS else 0
 
-    context_frame_paths: optional frames from just before/after this window,
-    passed as reference-only images so the model can visually confirm a
-    recurring person/object across a cut (e.g. whose hand is in frame) even
-    when this window's own frames don't show enough to identify them.
+
+def describe_window(beats, context=None, context_frame_paths=None):
+    """Return one (narration_text, delivery_style) per beat, in order.
+    The text is "" for a beat that should stay silent.
+
+    beats: [{"start", "end", "frames": [path, ...]}, ...] from timing.
+    context: narration already spoken earlier in the video.
+    context_frame_paths: frames from just before/after this window, passed as
+        reference-only images so the model can recognize someone across a cut.
     """
+    budgets = [beat_budget(b) for b in beats]
+    if not any(budgets):
+        return [("", DEFAULT_NARRATION_STYLE) for _ in beats]
     if config.USE_MOCK:
-        return _describe_mock(frame_paths, max_duration, context)
-    if config.DESCRIBE_PROVIDER == "gemini":
-        return _describe_gemini(frame_paths, max_duration, context, context_frame_paths)
-    return _describe_real(frame_paths, max_duration, context, context_frame_paths)
+        lines = _describe_mock(beats, budgets)
+    elif config.DESCRIBE_PROVIDER == "gemini":
+        lines = _describe_gemini(beats, budgets, context, context_frame_paths)
+    else:
+        lines = _describe_real(beats, budgets, context, context_frame_paths)
+    # A beat with no budget never speaks, whatever the model wrote for it.
+    return [line if budget else ("", line[1]) for line, budget in zip(lines, budgets)]
 
 
-def _parse_description_response(raw_text):
-    """Parse the model's {"style", "narration"} JSON, tolerating markdown
-    code fences and falling back to (raw text, default style) if the
-    response isn't valid JSON — a malformed reply shouldn't crash the run."""
-    text = raw_text.strip()
+def _request_parts(beats, budgets, context, context_frame_paths):
+    """The user message as an ordered list of ("text", str) / ("image", path)."""
+    total = sum(budgets)
+    intro = (
+        f"This stretch has {len(beats)} scene(s) and about {total} words of narration time in all. "
+        "Write one line per scene, each within its own budget."
+    )
+    if context:
+        intro += f"\nContext: {context}"
+    parts = [("text", intro)]
+    if context_frame_paths:
+        parts.append(("text", "Reference frames (identity only, do not narrate):"))
+        parts.extend(("image", p) for p in context_frame_paths)
+    for n, (beat, budget) in enumerate(zip(beats, budgets), start=1):
+        seconds = beat["end"] - beat["start"]
+        if budget:
+            label = f"Scene {n}: {seconds:.1f}s, at most {budget} words."
+        else:
+            label = f"Scene {n}: {seconds:.1f}s, too short to narrate; return an empty line for it."
+        parts.append(("text", label))
+        parts.extend(("image", p) for p in beat["frames"])
+    return parts
+
+
+def _parse_lines(raw_text, count):
+    """Parse {"lines": [...]} into exactly `count` (text, style) pairs, tolerating
+    code fences and missing or out-of-range scene numbers. A reply that isn't
+    valid JSON becomes the first beat's line rather than crashing the run."""
+    text = (raw_text or "").strip()
     if text.startswith("```"):
         text = text.strip("`").strip()
         if text.lower().startswith("json"):
             text = text[4:].strip()
 
+    result = [("", DEFAULT_NARRATION_STYLE)] * count
     try:
         data = json.loads(text)
-        narration = str(data.get("narration", "")).strip()
-        style = str(data.get("style", "")).strip().lower()
-        if narration:
-            return narration, style if style in ARIA_STYLES else DEFAULT_NARRATION_STYLE
-    except (json.JSONDecodeError, AttributeError):
-        pass
-
-    return text, DEFAULT_NARRATION_STYLE
+        entries = data.get("lines", []) if isinstance(data, dict) else data
+        for position, entry in enumerate(entries):
+            if not isinstance(entry, dict):
+                continue
+            try:
+                index = int(entry.get("scene", position + 1)) - 1
+            except (TypeError, ValueError):
+                index = position
+            if not 0 <= index < count:
+                continue
+            narration = " ".join(str(entry.get("narration", "")).split())
+            style = str(entry.get("style", "")).strip().lower()
+            result[index] = (narration, style if style in ARIA_STYLES else DEFAULT_NARRATION_STYLE)
+        return result
+    except (json.JSONDecodeError, AttributeError, TypeError):
+        if text and count:
+            result[0] = (text, DEFAULT_NARRATION_STYLE)
+        return result
 
 
 def _with_rate_limit_retry(call_fn):
@@ -162,68 +242,104 @@ def _is_rate_limit_error(exc):
 
 def _extract_retry_delay(exc):
     text = str(exc)
-    for pattern in (_RETRY_DELAY_RE, _RETRY_IN_RE):
+    for pattern in (_RETRY_DELAY_RE, _RETRY_IN_RE, _RETRY_AFTER_RE):
         match = pattern.search(text)
         if match:
             return float(match.group(1)) + RETRY_DELAY_BUFFER_SECONDS
     return DEFAULT_RETRY_DELAY_SECONDS
 
 
-def _describe_mock(frame_paths, max_duration, context=None):
-    budget = word_budget(max_duration)
-    n_phrases = max(1, min(len(frame_paths), budget // 3, 4))
-    phrases = [next(_mock_cycle) for _ in range(n_phrases)]
-    return ". ".join(phrases) + ".", next(_MOCK_STYLES)
 
-
-def _image_content_block(frame_path):
+def _image_data_url(frame_path):
     with open(frame_path, "rb") as f:
         image_b64 = base64.b64encode(f.read()).decode("utf-8")
-    return {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{image_b64}"}}
+    return f"data:image/jpeg;base64,{image_b64}"
 
 
-def _describe_real(frame_paths, max_duration, context=None, context_frame_paths=None):
-    # NOTE: api_version and the max_completion_tokens param name are our best
-    # guess for a GPT-5 Azure deployment as of this writing — untestable until
-    # real keys exist. Re-verify both against Azure's current docs then.
-    from openai import AzureOpenAI
+_azure_client = None
 
-    client = AzureOpenAI(
-        azure_endpoint=config.AZURE_OPENAI_ENDPOINT,
-        api_key=config.AZURE_OPENAI_KEY,
-        api_version="2024-12-01-preview",
-    )
 
-    budget = word_budget(max_duration)
-    prompt = _USER_PROMPT_TEMPLATE.format(budget=budget)
-    if context:
-        prompt += f"\nContext: {context}"
+def _get_azure_client():
+    """OpenAI client for the Azure OpenAI v1 endpoint. Signs in with Entra ID
+    (the web app's managed identity on Azure, `az login` locally) unless
+    AZURE_OPENAI_KEY is set."""
+    global _azure_client
+    if _azure_client is None:
+        from openai import OpenAI
 
-    content = [{"type": "text", "text": prompt}]
-    if context_frame_paths:
-        content.append({"type": "text", "text": "Reference frames (identity only, do not narrate):"})
-        content.extend(_image_content_block(p) for p in context_frame_paths)
-        content.append({"type": "text", "text": "Frames to narrate:"})
-    content.extend(_image_content_block(p) for p in frame_paths)
+        if not config.AZURE_OPENAI_ENDPOINT or not config.AZURE_OPENAI_DEPLOYMENT:
+            raise RuntimeError("Set AZURE_OPENAI_ENDPOINT and AZURE_OPENAI_DEPLOYMENT (or USE_MOCK=true)")
+        if config.AZURE_OPENAI_KEY:
+            api_key = config.AZURE_OPENAI_KEY
+        else:
+            from azure.identity import DefaultAzureCredential, get_bearer_token_provider
 
-    messages = [
-        {"role": "system", "content": _SYSTEM_PROMPT},
-        {"role": "user", "content": content},
-    ]
+            api_key = get_bearer_token_provider(
+                DefaultAzureCredential(exclude_interactive_browser_credential=True),
+                config.AZURE_OPENAI_TOKEN_SCOPE,
+            )
+        _azure_client = OpenAI(
+            base_url=config.AZURE_OPENAI_ENDPOINT.rstrip("/") + "/openai/v1/",
+            api_key=api_key,
+            timeout=180,
+            max_retries=2,  # the SDK honors Retry-After on 429/5xx; _with_rate_limit_retry adds more
+        )
+    return _azure_client
+
+
+
+def _describe_mock(beats, budgets):
+    lines = []
+    for budget in budgets:
+        if not budget:
+            lines.append(("", DEFAULT_NARRATION_STYLE))
+            continue
+        for _ in range(len(_MOCK_PHRASES)):
+            phrase = next(_mock_cycle)
+            if len(phrase.split()) <= budget:
+                break
+        else:
+            phrase = "He steps back"
+        lines.append((phrase + ".", next(_MOCK_STYLES)))
+    return lines
+
+
+def _describe_real(beats, budgets, context=None, context_frame_paths=None):
+    """Azure OpenAI GPT-5.6 through the Responses API, with a strict JSON schema."""
+    client = _get_azure_client()
+    detail = config.AZURE_OPENAI_IMAGE_DETAIL
+
+    content = []
+    for kind, value in _request_parts(beats, budgets, context, context_frame_paths):
+        if kind == "text":
+            content.append({"type": "input_text", "text": value})
+        else:
+            content.append({"type": "input_image", "image_url": _image_data_url(value), "detail": detail})
 
     response = _with_rate_limit_retry(
-        lambda: client.chat.completions.create(
+        lambda: client.responses.create(
             model=config.AZURE_OPENAI_DEPLOYMENT,
-            messages=messages,
-            max_completion_tokens=150,
+            instructions=_SYSTEM_PROMPT,
+            input=[{"role": "user", "content": content}],
+            reasoning={"effort": config.AZURE_OPENAI_REASONING_EFFORT},
+            text={"format": _NARRATION_FORMAT, "verbosity": "low"},
+            max_output_tokens=config.AZURE_OPENAI_MAX_OUTPUT_TOKENS,
+            store=False,
         )
     )
-    return _parse_description_response(response.choices[0].message.content)
+    text = (response.output_text or "").strip()
+    if not text:
+        reason = getattr(getattr(response, "incomplete_details", None), "reason", None) or response.status
+        raise RuntimeError(
+            f"Azure OpenAI returned no narration ({reason}). If this is max_output_tokens, "
+            f"raise AZURE_OPENAI_MAX_OUTPUT_TOKENS or lower AZURE_OPENAI_REASONING_EFFORT."
+        )
+    return _parse_lines(text, len(beats))
 
 
-def _describe_gemini(frame_paths, max_duration, context=None, context_frame_paths=None):
-    """Temporary stand-in for _describe_real while Azure OpenAI quota is
-    being sorted out. Same prompts, same budget logic, different provider."""
+def _describe_gemini(beats, budgets, context=None, context_frame_paths=None):
+    """Gemini fallback for local testing (DESCRIBE_PROVIDER=gemini).
+    Same prompts, same budget logic, different provider."""
     from google import genai
     from google.genai import types
 
@@ -233,22 +349,17 @@ def _describe_gemini(frame_paths, max_duration, context=None, context_frame_path
         with open(frame_path, "rb") as f:
             return types.Part.from_bytes(data=f.read(), mime_type="image/jpeg")
 
-    budget = word_budget(max_duration)
-    prompt = _USER_PROMPT_TEMPLATE.format(budget=budget)
-    if context:
-        prompt += f"\nContext: {context}"
-
-    parts = [prompt]
-    if context_frame_paths:
-        parts.append("Reference frames (identity only, do not narrate):")
-        parts.extend(image_part(p) for p in context_frame_paths)
-        parts.append("Frames to narrate:")
-    parts.extend(image_part(p) for p in frame_paths)
-
-    gemini_config = types.GenerateContentConfig(system_instruction=_SYSTEM_PROMPT)
+    parts = [
+        value if kind == "text" else image_part(value)
+        for kind, value in _request_parts(beats, budgets, context, context_frame_paths)
+    ]
+    gemini_config = types.GenerateContentConfig(
+        system_instruction=_SYSTEM_PROMPT + "\n\n" + _JSON_INSTRUCTION,
+        response_mime_type="application/json",
+    )
     response = _with_rate_limit_retry(
         lambda: client.models.generate_content(
             model="gemini-flash-latest", contents=parts, config=gemini_config
         )
     )
-    return _parse_description_response(response.text)
+    return _parse_lines(response.text, len(beats))

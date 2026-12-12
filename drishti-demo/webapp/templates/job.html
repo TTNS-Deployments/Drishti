@@ -1,0 +1,142 @@
+{% extends "base.html" %}
+{% from "_status.html" import status_chip %}
+{% block title %}{{ job.title }}{% endblock %}
+{% block content %}
+<div class="job-top">
+  <a class="ghost-btn back" href="{{ url_for('studio') }}">{{ line("arrow-left") }}Back to studio</a>
+  {% if not job.featured and job.status != "running" %}
+  <form method="post" action="{{ url_for('delete_job', job_id=job.id) }}" data-confirm="Delete this video and its results?">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button class="ghost-btn danger" type="submit">{{ line("trash") }}Delete</button>
+  </form>
+  {% endif %}
+</div>
+
+<header class="job-head">
+  <div class="job-head-text">
+    <p class="eyebrow">{% if job.featured %}Featured · prize-winning entry{% else %}Video{% endif %}</p>
+    <h1 class="page-title">{{ job.title }}</h1>
+    <p class="job-meta">
+      {{ status_chip(job) }}
+      <span>{{ line("clock") }}{{ job.video_duration|clock }}</span>
+      {% if not job.featured %}<span>{{ line("film") }}{{ job.source_name }}</span><span>{{ job.created_at|when }}</span>{% endif %}
+      {% if job.voice_info %}<span title="{{ job.voice }}">{{ line("mic") }}{{ job.voice_info.label }}{% if job.temperature is not none %} · {{ "%.2f"|format(job.temperature) }}{% endif %}</span>{% endif %}
+      {% if job.provider == "mock" %}<span class="badge-mock" title="USE_MOCK=true: canned text and beeps instead of real AI">Mock mode</span>{% endif %}
+    </p>
+  </div>
+</header>
+
+{% if job.status in ("queued", "running") %}
+{# ------------------------------------------------------------ processing #}
+<section class="card progress-card" id="progress" data-api="{{ url_for('job_status', job_id=job.id) }}" aria-labelledby="progress-title">
+  <div class="progress-head">
+    <h2 id="progress-title" class="card-title">Creating the audio description</h2>
+    <p class="hint">You can leave this page; processing continues in the background.</p>
+  </div>
+  <ol class="stepper" id="stepper">
+    {% for name in job.stages %}
+    {% set n = loop.index %}
+    <li class="step {% if job.status == 'running' and n < job.stage %}is-done{% elif job.status == 'running' and n == job.stage %}is-active{% endif %}" data-step="{{ n }}">
+      <span class="step-dot"><span class="step-num">{{ n }}</span>{{ line("check", "step-check") }}</span>
+      <span class="step-name">{{ name }}</span>
+    </li>
+    {% endfor %}
+  </ol>
+  <div class="bar big"><span class="bar-fill" id="overall-bar"></span></div>
+  <p class="progress-status" id="progress-status" aria-live="polite">
+    {% if job.status == "queued" %}Waiting to start{% if job.queue_position %} · {{ job.queue_position }} ahead{% endif %}…{% else %}Working…{% endif %}
+  </p>
+  <div class="live" id="live-wrap" {% if not job.slots %}hidden{% endif %}>
+    <h3 class="live-title">Narration so far</h3>
+    <ol class="live-list" id="live-list" aria-live="polite">
+      {% for slot in job.slots %}
+      <li><span class="time-chip">{{ slot.start|clock }}</span><span>{{ slot.text }}</span></li>
+      {% endfor %}
+    </ol>
+  </div>
+</section>
+
+{% elif job.status == "failed" %}
+{# ------------------------------------------------------------ failed #}
+<section class="card fail-card" role="alert">
+  <span class="fail-ico">{{ line("alert") }}</span>
+  <div>
+    <h2 class="card-title">This video couldn't be described</h2>
+    <p>{{ job.error or "Something went wrong." }}</p>
+    <form method="post" action="{{ url_for('retry_job', job_id=job.id) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button class="cta small" type="submit">{{ line("refresh") }}Try again</button>
+    </form>
+  </div>
+</section>
+
+{% else %}
+{# ------------------------------------------------------------ done #}
+<div class="result-grid">
+  <section class="card player-card" aria-label="Video player">
+    <div class="player-bar">
+      <div class="segmented" role="radiogroup" aria-label="Soundtrack">
+        <button type="button" role="radio" aria-checked="true" data-src="{{ url_for('media', job_id=job.id, kind='described') }}">{{ hex("speak", "seg-ico") }}With audio description</button>
+        <button type="button" role="radio" aria-checked="false" data-src="{{ url_for('media', job_id=job.id, kind='original') }}">Original</button>
+      </div>
+      <div class="download-group">
+        <a class="ghost-btn" href="{{ url_for('media', job_id=job.id, kind='described', download=1) }}">{{ line("download") }}Video</a>
+        {% if job.has_narration %}<a class="ghost-btn" href="{{ url_for('media', job_id=job.id, kind='narration', download=1) }}" title="The narration on its own, as an audio file">{{ line("mic") }}Narration only</a>{% endif %}
+      </div>
+    </div>
+    <div class="video-frame">
+      <video id="player" controls playsinline preload="metadata"
+             {% if job.has_poster %}poster="{{ url_for('media', job_id=job.id, kind='poster') }}"{% endif %}
+             src="{{ url_for('media', job_id=job.id, kind='described') }}">
+        {% if job.slots %}<track kind="captions" srclang="en" label="Narration" src="{{ url_for('media', job_id=job.id, kind='captions') }}">{% endif %}
+        Your browser can't play this video. <a href="{{ url_for('media', job_id=job.id, kind='described', download=1) }}">Download it</a> instead.
+      </video>
+    </div>
+    <p class="hint player-hint" id="player-hint">Playing the described version.{% if job.slots %} Turn on captions (CC) to read the narration as it plays.{% endif %}</p>
+
+    {% if job.slots %}
+    <dl class="stats">
+      <div><dt>Length</dt><dd>{{ job.video_duration|clock }}</dd></div>
+      <div><dt>Segments</dt><dd>{{ job.slots|length }}</dd></div>
+      <div><dt>Words</dt><dd>{{ job.words }}</dd></div>
+      <div><dt>Narration</dt><dd>{{ job.narrated_seconds|clock }}</dd></div>
+    </dl>
+    {% endif %}
+    {% if job.warnings %}
+    <details class="warnings">
+      <summary>{{ line("alert") }}{{ job.warnings|length }} note{{ "s" if job.warnings|length != 1 }} from processing</summary>
+      <ul>{% for w in job.warnings %}<li>{{ w }}</li>{% endfor %}</ul>
+    </details>
+    {% endif %}
+  </section>
+
+  <section class="card script-card" aria-labelledby="script-title">
+    <h2 id="script-title" class="card-title">Narration script</h2>
+    {% if job.slots %}
+    <p class="hint">Select a line to jump to it.</p>
+    <ol class="script" id="script">
+      {% for slot in job.slots %}
+      <li>
+        <button type="button" class="script-line" data-start="{{ slot.start }}"
+                data-end="{{ slot.start + (slot.audio_duration or slot.max_duration) }}">
+          <span class="script-top">
+            <span class="time-chip">{{ slot.start|clock }}</span>
+            {% if slot.style and slot.style != "narration-professional" and not (job.voice_info and job.voice_info.hd) %}<span class="style-chip">{{ slot.style|replace("-", " ") }}</span>{% endif %}
+            {% if slot.fit == "trimmed" %}<span class="style-chip warn">trimmed</span>{% endif %}
+          </span>
+          <span class="script-text">{{ slot.text }}</span>
+        </button>
+      </li>
+      {% endfor %}
+    </ol>
+    {% else %}
+    <div class="empty small">
+      {{ hex("describe", "empty-ico") }}
+      <p>The script for this showcase wasn't recorded. Describe a new video from the studio to see each narrated line, with its timing.</p>
+    </div>
+    {% endif %}
+  </section>
+</div>
+{% endif %}
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/job.js') }}" defer></script>{% endblock %}

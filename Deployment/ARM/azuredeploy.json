@@ -1,0 +1,886 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "metadata": {
+    "description": "Drishti: AI audio description. Web app on App Service (shared or new Linux plan), Azure OpenAI GPT-5.6, Azure Speech, Blob Storage, Key Vault, Application Insights."
+  },
+  "parameters": {
+    "solutionPrefix": {
+      "type": "string",
+      "defaultValue": "drishti",
+      "metadata": {
+        "description": "Name prefix: resources are <prefix>-<env>-<suffix>-<type>."
+      }
+    },
+    "environmentName": {
+      "type": "string",
+      "defaultValue": "demo",
+      "metadata": {
+        "description": "Environment name used in resource names and tags."
+      }
+    },
+    "location": {
+      "type": "string",
+      "defaultValue": "[resourceGroup().location]",
+      "metadata": {
+        "description": "Region of every resource except Azure OpenAI and Speech. Must be the region of an existing plan."
+      }
+    },
+    "tags": {
+      "type": "object",
+      "defaultValue": {},
+      "metadata": {
+        "description": "Extra tags applied to every resource."
+      }
+    },
+    "existingAppServicePlanId": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Resource ID of an existing Linux App Service plan in the same region. Empty = create one (webAppSku)."
+      }
+    },
+    "webAppSku": {
+      "type": "string",
+      "defaultValue": "B2",
+      "allowedValues": [
+        "B1",
+        "B2",
+        "B3",
+        "S1",
+        "S2",
+        "S3",
+        "P0v3",
+        "P1v3",
+        "P2v3",
+        "P3v3"
+      ],
+      "metadata": {
+        "description": "Plan size, used only when a plan is created."
+      }
+    },
+    "storageSku": {
+      "type": "string",
+      "defaultValue": "Standard_LRS",
+      "allowedValues": [
+        "Standard_LRS",
+        "Standard_ZRS",
+        "Standard_GRS",
+        "Standard_RAGRS",
+        "Standard_GZRS"
+      ],
+      "metadata": {
+        "description": "Storage redundancy."
+      }
+    },
+    "allowSharedKeyAccess": {
+      "type": "bool",
+      "defaultValue": true,
+      "metadata": {
+        "description": "deploy_code_arm.sh uploads the code package with the storage key, so it needs true."
+      }
+    },
+    "openAiLocation": {
+      "type": "string",
+      "defaultValue": "southindia",
+      "metadata": {
+        "description": "Region of the Azure OpenAI account. GPT-5.6 is not offered in centralindia; southindia is the nearest region that has it."
+      }
+    },
+    "openAiModelName": {
+      "type": "string",
+      "defaultValue": "gpt-5.6-terra",
+      "allowedValues": [
+        "gpt-5.6-sol",
+        "gpt-5.6-terra",
+        "gpt-5.6-luna"
+      ],
+      "metadata": {
+        "description": "GPT-5.6 variant: sol (most capable, highest cost), terra (balanced), luna (fastest, cheapest)."
+      }
+    },
+    "openAiModelVersion": {
+      "type": "string",
+      "defaultValue": "2026-07-09",
+      "metadata": {
+        "description": "Model version. deploy.sh looks up the newest version offered in openAiLocation and passes it."
+      }
+    },
+    "openAiDeploymentSku": {
+      "type": "string",
+      "defaultValue": "GlobalStandard",
+      "allowedValues": [
+        "GlobalStandard",
+        "DataZoneStandard"
+      ],
+      "metadata": {
+        "description": "GlobalStandard (any Azure region) or DataZoneStandard (processing stays in the APAC data zone)."
+      }
+    },
+    "openAiCapacity": {
+      "type": "int",
+      "defaultValue": 100,
+      "minValue": 1,
+      "maxValue": 10000,
+      "metadata": {
+        "description": "Deployment capacity in thousands of tokens per minute. Must fit the subscription's quota for the model in openAiLocation."
+      }
+    },
+    "openAiReasoningEffort": {
+      "type": "string",
+      "defaultValue": "low",
+      "allowedValues": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "metadata": {
+        "description": "Reasoning effort for each description."
+      }
+    },
+    "openAiImageDetail": {
+      "type": "string",
+      "defaultValue": "auto",
+      "allowedValues": [
+        "low",
+        "high",
+        "auto"
+      ],
+      "metadata": {
+        "description": "Image detail the model sees per frame."
+      }
+    },
+    "openAiMaxOutputTokens": {
+      "type": "int",
+      "defaultValue": 4000,
+      "minValue": 256,
+      "maxValue": 128000,
+      "metadata": {
+        "description": "Cap on reasoning plus narration tokens per description."
+      }
+    },
+    "speechLocation": {
+      "type": "string",
+      "defaultValue": "[resourceGroup().location]",
+      "metadata": {
+        "description": "Region of the Speech resource."
+      }
+    },
+    "speechSku": {
+      "type": "string",
+      "defaultValue": "S0",
+      "allowedValues": [
+        "S0",
+        "F0"
+      ],
+      "metadata": {
+        "description": "S0 (pay as you go) or F0 (free: 0.5M characters a month, one per subscription)."
+      }
+    },
+    "speechVoice": {
+      "type": "string",
+      "defaultValue": "en-US-Ava:DragonHDLatestNeural",
+      "metadata": {
+        "description": "Default narrator voice (users can pick another on the Voice page). HD voices (':DragonHD...') read the emotion from the text; en-US-AriaNeural uses the delivery styles Describe picks."
+      }
+    },
+    "speechHdTemperature": {
+      "type": "string",
+      "defaultValue": "0.8",
+      "metadata": {
+        "description": "HD voices only, 0.0-1.0: higher is more expressive and varied, lower is steadier."
+      }
+    },
+    "narrationDensity": {
+      "type": "string",
+      "defaultValue": "0.7",
+      "metadata": {
+        "description": "Share of each pause the narration may fill, 0.3-1.0. Lower leaves the soundtrack more room."
+      }
+    },
+    "logAnalyticsRetentionDays": {
+      "type": "int",
+      "defaultValue": 30,
+      "minValue": 30,
+      "maxValue": 730,
+      "metadata": {
+        "description": "Log retention in days."
+      }
+    },
+    "logAnalyticsDailyQuotaGb": {
+      "type": "int",
+      "defaultValue": 1,
+      "minValue": -1,
+      "maxValue": 100,
+      "metadata": {
+        "description": "Daily log ingestion cap in GB (-1 = none)."
+      }
+    },
+    "keyVaultSku": {
+      "type": "string",
+      "defaultValue": "standard",
+      "allowedValues": [
+        "standard",
+        "premium"
+      ],
+      "metadata": {
+        "description": "Key Vault SKU."
+      }
+    },
+    "appUsername": {
+      "type": "string",
+      "defaultValue": "drishti",
+      "metadata": {
+        "description": "The one username that can sign in (not case-sensitive)."
+      }
+    },
+    "appPassword": {
+      "type": "securestring",
+      "defaultValue": "",
+      "metadata": {
+        "description": "The sign-in password. Stored in Key Vault only when given, so later deployments without it keep the old one."
+      }
+    },
+    "flaskSecretKey": {
+      "type": "securestring",
+      "defaultValue": "[newGuid()]",
+      "metadata": {
+        "description": "Signs session cookies. A new value on every deployment signs users out, which is fine for a demo."
+      }
+    },
+    "maxUploadMb": {
+      "type": "int",
+      "defaultValue": 100,
+      "minValue": 1,
+      "maxValue": 1024,
+      "metadata": {
+        "description": "Largest upload in MB (App Service closes requests after about 230 seconds)."
+      }
+    },
+    "maxVideoSeconds": {
+      "type": "int",
+      "defaultValue": 600,
+      "minValue": 10,
+      "maxValue": 7200,
+      "metadata": {
+        "description": "Longest video accepted, in seconds (cost guard)."
+      }
+    },
+    "retentionDays": {
+      "type": "int",
+      "defaultValue": 30,
+      "minValue": 0,
+      "maxValue": 3650,
+      "metadata": {
+        "description": "Uploaded videos and results are deleted this many days after upload (0 = never). The showcase is kept."
+      }
+    },
+    "displayTimeZone": {
+      "type": "string",
+      "defaultValue": "Asia/Kolkata",
+      "metadata": {
+        "description": "Time zone for dates shown in the app."
+      }
+    },
+    "deployerPrincipalId": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Object ID of the deploying identity: gets data access for troubleshooting. Set by deploy.sh."
+      }
+    },
+    "deployerPrincipalType": {
+      "type": "string",
+      "defaultValue": "User",
+      "allowedValues": [
+        "User",
+        "ServicePrincipal",
+        "Group"
+      ],
+      "metadata": {
+        "description": "Type of the deploying identity."
+      }
+    }
+  },
+  "variables": {
+    "suffix": "[take(uniqueString(resourceGroup().id, parameters('solutionPrefix'), parameters('environmentName')), 6)]",
+    "baseName": "[format('{0}-{1}-{2}', toLower(parameters('solutionPrefix')), parameters('environmentName'), variables('suffix'))]",
+    "storageName": "[take(toLower(format('{0}{1}{2}st', parameters('solutionPrefix'), parameters('environmentName'), variables('suffix'))), 24)]",
+    "keyVaultName": "[take(format('{0}-kv', variables('baseName')), 24)]",
+    "logName": "[format('{0}-log', variables('baseName'))]",
+    "appInsightsName": "[format('{0}-appi', variables('baseName'))]",
+    "openAiName": "[format('{0}-aoai', variables('baseName'))]",
+    "speechName": "[format('{0}-speech', variables('baseName'))]",
+    "planName": "[format('{0}-plan', variables('baseName'))]",
+    "webAppName": "[format('{0}-web', variables('baseName'))]",
+    "createPlan": "[empty(parameters('existingAppServicePlanId'))]",
+    "planId": "[if(empty(parameters('existingAppServicePlanId')), resourceId('Microsoft.Web/serverfarms', format('{0}-plan', variables('baseName'))), parameters('existingAppServicePlanId'))]",
+    "containers": [
+      "jobs",
+      "code-packages"
+    ],
+    "allTags": "[union(parameters('tags'), createObject('solution', 'drishti', 'environment', parameters('environmentName')))]",
+    "webTiers": {
+      "B1": "Basic",
+      "B2": "Basic",
+      "B3": "Basic",
+      "S1": "Standard",
+      "S2": "Standard",
+      "S3": "Standard",
+      "P0v3": "Premium0V3",
+      "P1v3": "PremiumV3",
+      "P2v3": "PremiumV3",
+      "P3v3": "PremiumV3"
+    },
+    "roles": {
+      "blobContributor": "ba92f5b4-2d11-453d-a403-e96b0029c9fe",
+      "openAiUser": "5e0bd9bd-7b93-4f28-af87-19fc36ad61bd",
+      "kvSecretsUser": "4633458b-17de-408a-b874-0445c86b69e6",
+      "kvSecretsOfficer": "b86a8fe4-44ce-4948-aee5-eccb2c155cd7"
+    },
+    "kvRef": "[format('@Microsoft.KeyVault(VaultName={0};SecretName=', variables('keyVaultName'))]"
+  },
+  "resources": [
+    {
+      "type": "Microsoft.OperationalInsights/workspaces",
+      "apiVersion": "2023-09-01",
+      "name": "[variables('logName')]",
+      "location": "[parameters('location')]",
+      "tags": "[variables('allTags')]",
+      "properties": {
+        "sku": {
+          "name": "PerGB2018"
+        },
+        "retentionInDays": "[parameters('logAnalyticsRetentionDays')]",
+        "workspaceCapping": {
+          "dailyQuotaGb": "[parameters('logAnalyticsDailyQuotaGb')]"
+        }
+      }
+    },
+    {
+      "type": "Microsoft.Insights/components",
+      "apiVersion": "2020-02-02",
+      "name": "[variables('appInsightsName')]",
+      "location": "[parameters('location')]",
+      "tags": "[variables('allTags')]",
+      "kind": "web",
+      "dependsOn": [
+        "[resourceId('Microsoft.OperationalInsights/workspaces', variables('logName'))]"
+      ],
+      "properties": {
+        "Application_Type": "web",
+        "WorkspaceResourceId": "[resourceId('Microsoft.OperationalInsights/workspaces', variables('logName'))]"
+      }
+    },
+    {
+      "type": "Microsoft.Storage/storageAccounts",
+      "apiVersion": "2023-05-01",
+      "name": "[variables('storageName')]",
+      "location": "[parameters('location')]",
+      "tags": "[variables('allTags')]",
+      "kind": "StorageV2",
+      "sku": {
+        "name": "[parameters('storageSku')]"
+      },
+      "properties": {
+        "accessTier": "Hot",
+        "minimumTlsVersion": "TLS1_2",
+        "supportsHttpsTrafficOnly": true,
+        "allowBlobPublicAccess": false,
+        "allowSharedKeyAccess": "[parameters('allowSharedKeyAccess')]",
+        "publicNetworkAccess": "Enabled",
+        "networkAcls": {
+          "bypass": "AzureServices",
+          "defaultAction": "Allow"
+        },
+        "encryption": {
+          "keySource": "Microsoft.Storage",
+          "services": {
+            "blob": {
+              "enabled": true
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "Microsoft.Storage/storageAccounts/blobServices",
+      "apiVersion": "2023-05-01",
+      "name": "[format('{0}/default', variables('storageName'))]",
+      "dependsOn": [
+        "[resourceId('Microsoft.Storage/storageAccounts', variables('storageName'))]"
+      ],
+      "properties": {
+        "deleteRetentionPolicy": {
+          "enabled": true,
+          "days": 7
+        },
+        "containerDeleteRetentionPolicy": {
+          "enabled": true,
+          "days": 7
+        }
+      }
+    },
+    {
+      "type": "Microsoft.Storage/storageAccounts/blobServices/containers",
+      "apiVersion": "2023-05-01",
+      "name": "[format('{0}/default/{1}', variables('storageName'), variables('containers')[copyIndex()])]",
+      "copy": {
+        "name": "containerCopy",
+        "count": "[length(variables('containers'))]"
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Storage/storageAccounts/blobServices', variables('storageName'), 'default')]"
+      ],
+      "properties": {
+        "publicAccess": "None"
+      }
+    },
+    {
+      "type": "Microsoft.KeyVault/vaults",
+      "apiVersion": "2023-07-01",
+      "name": "[variables('keyVaultName')]",
+      "location": "[parameters('location')]",
+      "tags": "[variables('allTags')]",
+      "properties": {
+        "tenantId": "[subscription().tenantId]",
+        "sku": {
+          "family": "A",
+          "name": "[parameters('keyVaultSku')]"
+        },
+        "enableRbacAuthorization": true,
+        "enableSoftDelete": true,
+        "softDeleteRetentionInDays": 7,
+        "publicNetworkAccess": "Enabled",
+        "networkAcls": {
+          "bypass": "AzureServices",
+          "defaultAction": "Allow"
+        }
+      }
+    },
+    {
+      "type": "Microsoft.CognitiveServices/accounts",
+      "apiVersion": "2024-10-01",
+      "name": "[variables('openAiName')]",
+      "location": "[parameters('openAiLocation')]",
+      "tags": "[variables('allTags')]",
+      "kind": "OpenAI",
+      "sku": {
+        "name": "S0"
+      },
+      "properties": {
+        "customSubDomainName": "[variables('openAiName')]",
+        "publicNetworkAccess": "Enabled",
+        "disableLocalAuth": true,
+        "networkAcls": {
+          "defaultAction": "Allow"
+        }
+      }
+    },
+    {
+      "type": "Microsoft.CognitiveServices/accounts/deployments",
+      "apiVersion": "2024-10-01",
+      "name": "[format('{0}/{1}', variables('openAiName'), parameters('openAiModelName'))]",
+      "dependsOn": [
+        "[resourceId('Microsoft.CognitiveServices/accounts', variables('openAiName'))]"
+      ],
+      "sku": {
+        "name": "[parameters('openAiDeploymentSku')]",
+        "capacity": "[parameters('openAiCapacity')]"
+      },
+      "properties": {
+        "model": {
+          "format": "OpenAI",
+          "name": "[parameters('openAiModelName')]",
+          "version": "[parameters('openAiModelVersion')]"
+        },
+        "versionUpgradeOption": "OnceCurrentVersionExpired"
+      }
+    },
+    {
+      "type": "Microsoft.CognitiveServices/accounts",
+      "apiVersion": "2024-10-01",
+      "name": "[variables('speechName')]",
+      "location": "[parameters('speechLocation')]",
+      "tags": "[variables('allTags')]",
+      "kind": "SpeechServices",
+      "sku": {
+        "name": "[parameters('speechSku')]"
+      },
+      "properties": {
+        "customSubDomainName": "[variables('speechName')]",
+        "publicNetworkAccess": "Enabled",
+        "networkAcls": {
+          "defaultAction": "Allow"
+        }
+      }
+    },
+    {
+      "type": "Microsoft.KeyVault/vaults/secrets",
+      "apiVersion": "2023-07-01",
+      "name": "[format('{0}/flask-secret-key', variables('keyVaultName'))]",
+      "dependsOn": [
+        "[resourceId('Microsoft.KeyVault/vaults', variables('keyVaultName'))]"
+      ],
+      "properties": {
+        "value": "[parameters('flaskSecretKey')]"
+      }
+    },
+    {
+      "type": "Microsoft.KeyVault/vaults/secrets",
+      "apiVersion": "2023-07-01",
+      "name": "[format('{0}/app-password', variables('keyVaultName'))]",
+      "condition": "[not(empty(parameters('appPassword')))]",
+      "dependsOn": [
+        "[resourceId('Microsoft.KeyVault/vaults', variables('keyVaultName'))]"
+      ],
+      "properties": {
+        "value": "[parameters('appPassword')]"
+      }
+    },
+    {
+      "type": "Microsoft.KeyVault/vaults/secrets",
+      "apiVersion": "2023-07-01",
+      "name": "[format('{0}/speech-key', variables('keyVaultName'))]",
+      "dependsOn": [
+        "[resourceId('Microsoft.KeyVault/vaults', variables('keyVaultName'))]",
+        "[resourceId('Microsoft.CognitiveServices/accounts', variables('speechName'))]"
+      ],
+      "properties": {
+        "value": "[listKeys(resourceId('Microsoft.CognitiveServices/accounts', variables('speechName')), '2024-10-01').key1]"
+      }
+    },
+    {
+      "type": "Microsoft.Web/serverfarms",
+      "apiVersion": "2024-04-01",
+      "name": "[variables('planName')]",
+      "condition": "[variables('createPlan')]",
+      "location": "[parameters('location')]",
+      "tags": "[variables('allTags')]",
+      "kind": "linux",
+      "sku": {
+        "name": "[parameters('webAppSku')]",
+        "tier": "[variables('webTiers')[parameters('webAppSku')]]",
+        "capacity": 1
+      },
+      "properties": {
+        "reserved": true
+      }
+    },
+    {
+      "type": "Microsoft.Web/sites",
+      "apiVersion": "2024-04-01",
+      "name": "[variables('webAppName')]",
+      "location": "[parameters('location')]",
+      "tags": "[variables('allTags')]",
+      "kind": "app,linux",
+      "identity": {
+        "type": "SystemAssigned"
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Web/serverfarms', variables('planName'))]",
+        "[resourceId('Microsoft.Insights/components', variables('appInsightsName'))]",
+        "[resourceId('Microsoft.KeyVault/vaults', variables('keyVaultName'))]",
+        "[resourceId('Microsoft.Storage/storageAccounts', variables('storageName'))]",
+        "[resourceId('Microsoft.CognitiveServices/accounts', variables('openAiName'))]",
+        "[resourceId('Microsoft.CognitiveServices/accounts/deployments', variables('openAiName'), parameters('openAiModelName'))]",
+        "[resourceId('Microsoft.CognitiveServices/accounts', variables('speechName'))]"
+      ],
+      "properties": {
+        "serverFarmId": "[variables('planId')]",
+        "httpsOnly": true,
+        "clientAffinityEnabled": false,
+        "keyVaultReferenceIdentity": "SystemAssigned",
+        "siteConfig": {
+          "linuxFxVersion": "PYTHON|3.12",
+          "appCommandLine": "python -m gunicorn --chdir /home/site/wwwroot --bind=0.0.0.0:8000 --timeout 600 --workers 1 --threads 4 webapp.wsgi:app",
+          "alwaysOn": true,
+          "http20Enabled": true,
+          "minTlsVersion": "1.2",
+          "scmMinTlsVersion": "1.2",
+          "ftpsState": "Disabled",
+          "healthCheckPath": "/healthz",
+          "appSettings": [
+            {
+              "name": "USE_MOCK",
+              "value": "false"
+            },
+            {
+              "name": "DESCRIBE_PROVIDER",
+              "value": "azure"
+            },
+            {
+              "name": "ENVIRONMENT_NAME",
+              "value": "[parameters('environmentName')]"
+            },
+            {
+              "name": "AZURE_OPENAI_ENDPOINT",
+              "value": "[reference(resourceId('Microsoft.CognitiveServices/accounts', variables('openAiName')), '2024-10-01').endpoint]"
+            },
+            {
+              "name": "AZURE_OPENAI_DEPLOYMENT",
+              "value": "[parameters('openAiModelName')]"
+            },
+            {
+              "name": "AZURE_OPENAI_REASONING_EFFORT",
+              "value": "[parameters('openAiReasoningEffort')]"
+            },
+            {
+              "name": "AZURE_OPENAI_IMAGE_DETAIL",
+              "value": "[parameters('openAiImageDetail')]"
+            },
+            {
+              "name": "AZURE_OPENAI_MAX_OUTPUT_TOKENS",
+              "value": "[string(parameters('openAiMaxOutputTokens'))]"
+            },
+            {
+              "name": "AZURE_SPEECH_REGION",
+              "value": "[parameters('speechLocation')]"
+            },
+            {
+              "name": "AZURE_SPEECH_KEY",
+              "value": "[concat(variables('kvRef'), 'speech-key)')]"
+            },
+            {
+              "name": "AZURE_SPEECH_VOICE",
+              "value": "[parameters('speechVoice')]"
+            },
+            {
+              "name": "AZURE_SPEECH_HD_TEMPERATURE",
+              "value": "[parameters('speechHdTemperature')]"
+            },
+            {
+              "name": "NARRATION_DENSITY",
+              "value": "[parameters('narrationDensity')]"
+            },
+            {
+              "name": "APP_USERNAME",
+              "value": "[parameters('appUsername')]"
+            },
+            {
+              "name": "APP_PASSWORD",
+              "value": "[concat(variables('kvRef'), 'app-password)')]"
+            },
+            {
+              "name": "FLASK_SECRET_KEY",
+              "value": "[concat(variables('kvRef'), 'flask-secret-key)')]"
+            },
+            {
+              "name": "STORAGE_BACKEND",
+              "value": "azure"
+            },
+            {
+              "name": "AZURE_STORAGE_ACCOUNT_URL",
+              "value": "[reference(resourceId('Microsoft.Storage/storageAccounts', variables('storageName')), '2023-05-01').primaryEndpoints.blob]"
+            },
+            {
+              "name": "STORAGE_CONTAINER",
+              "value": "jobs"
+            },
+            {
+              "name": "MAX_UPLOAD_MB",
+              "value": "[string(parameters('maxUploadMb'))]"
+            },
+            {
+              "name": "MAX_VIDEO_SECONDS",
+              "value": "[string(parameters('maxVideoSeconds'))]"
+            },
+            {
+              "name": "RETENTION_DAYS",
+              "value": "[string(parameters('retentionDays'))]"
+            },
+            {
+              "name": "DISPLAY_TIME_ZONE",
+              "value": "[parameters('displayTimeZone')]"
+            },
+            {
+              "name": "APPLICATIONINSIGHTS_CONNECTION_STRING",
+              "value": "[reference(resourceId('Microsoft.Insights/components', variables('appInsightsName')), '2020-02-02').ConnectionString]"
+            },
+            {
+              "name": "ApplicationInsightsAgent_EXTENSION_VERSION",
+              "value": "~3"
+            },
+            {
+              "name": "SCM_DO_BUILD_DURING_DEPLOYMENT",
+              "value": "false"
+            },
+            {
+              "name": "PYTHONPATH",
+              "value": "/home/site/wwwroot/.packages"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "Microsoft.Web/sites/basicPublishingCredentialsPolicies",
+      "apiVersion": "2024-04-01",
+      "name": "[format('{0}/ftp', variables('webAppName'))]",
+      "dependsOn": [
+        "[resourceId('Microsoft.Web/sites', variables('webAppName'))]"
+      ],
+      "properties": {
+        "allow": false
+      }
+    },
+    {
+      "type": "Microsoft.Insights/diagnosticSettings",
+      "apiVersion": "2021-05-01-preview",
+      "name": "[format('{0}-logs', variables('baseName'))]",
+      "scope": "[format('Microsoft.Web/sites/{0}', variables('webAppName'))]",
+      "dependsOn": [
+        "[resourceId('Microsoft.Web/sites', variables('webAppName'))]",
+        "[resourceId('Microsoft.OperationalInsights/workspaces', variables('logName'))]"
+      ],
+      "properties": {
+        "workspaceId": "[resourceId('Microsoft.OperationalInsights/workspaces', variables('logName'))]",
+        "logs": [
+          {
+            "category": "AppServiceConsoleLogs",
+            "enabled": true
+          },
+          {
+            "category": "AppServiceAppLogs",
+            "enabled": true
+          },
+          {
+            "category": "AppServiceHTTPLogs",
+            "enabled": true
+          }
+        ]
+      }
+    },
+    {
+      "type": "Microsoft.Authorization/roleAssignments",
+      "apiVersion": "2022-04-01",
+      "name": "[guid(resourceId('Microsoft.Storage/storageAccounts', variables('storageName')), 'web', variables('roles').blobContributor)]",
+      "scope": "[format('Microsoft.Storage/storageAccounts/{0}', variables('storageName'))]",
+      "dependsOn": [
+        "[resourceId('Microsoft.Web/sites', variables('webAppName'))]",
+        "[resourceId('Microsoft.Storage/storageAccounts', variables('storageName'))]"
+      ],
+      "properties": {
+        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('roles').blobContributor)]",
+        "principalId": "[reference(resourceId('Microsoft.Web/sites', variables('webAppName')), '2024-04-01', 'full').identity.principalId]",
+        "principalType": "ServicePrincipal"
+      }
+    },
+    {
+      "type": "Microsoft.Authorization/roleAssignments",
+      "apiVersion": "2022-04-01",
+      "name": "[guid(resourceId('Microsoft.CognitiveServices/accounts', variables('openAiName')), 'web', variables('roles').openAiUser)]",
+      "scope": "[format('Microsoft.CognitiveServices/accounts/{0}', variables('openAiName'))]",
+      "dependsOn": [
+        "[resourceId('Microsoft.Web/sites', variables('webAppName'))]",
+        "[resourceId('Microsoft.CognitiveServices/accounts', variables('openAiName'))]"
+      ],
+      "properties": {
+        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('roles').openAiUser)]",
+        "principalId": "[reference(resourceId('Microsoft.Web/sites', variables('webAppName')), '2024-04-01', 'full').identity.principalId]",
+        "principalType": "ServicePrincipal"
+      }
+    },
+    {
+      "type": "Microsoft.Authorization/roleAssignments",
+      "apiVersion": "2022-04-01",
+      "name": "[guid(resourceId('Microsoft.KeyVault/vaults', variables('keyVaultName')), 'web', variables('roles').kvSecretsUser)]",
+      "scope": "[format('Microsoft.KeyVault/vaults/{0}', variables('keyVaultName'))]",
+      "dependsOn": [
+        "[resourceId('Microsoft.Web/sites', variables('webAppName'))]",
+        "[resourceId('Microsoft.KeyVault/vaults', variables('keyVaultName'))]"
+      ],
+      "properties": {
+        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('roles').kvSecretsUser)]",
+        "principalId": "[reference(resourceId('Microsoft.Web/sites', variables('webAppName')), '2024-04-01', 'full').identity.principalId]",
+        "principalType": "ServicePrincipal"
+      }
+    },
+    {
+      "type": "Microsoft.Authorization/roleAssignments",
+      "apiVersion": "2022-04-01",
+      "name": "[guid(resourceId('Microsoft.Storage/storageAccounts', variables('storageName')), 'deployer', variables('roles').blobContributor)]",
+      "scope": "[format('Microsoft.Storage/storageAccounts/{0}', variables('storageName'))]",
+      "condition": "[not(empty(parameters('deployerPrincipalId')))]",
+      "dependsOn": [
+        "[resourceId('Microsoft.Storage/storageAccounts', variables('storageName'))]"
+      ],
+      "properties": {
+        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('roles').blobContributor)]",
+        "principalId": "[parameters('deployerPrincipalId')]",
+        "principalType": "[parameters('deployerPrincipalType')]"
+      }
+    },
+    {
+      "type": "Microsoft.Authorization/roleAssignments",
+      "apiVersion": "2022-04-01",
+      "name": "[guid(resourceId('Microsoft.CognitiveServices/accounts', variables('openAiName')), 'deployer', variables('roles').openAiUser)]",
+      "scope": "[format('Microsoft.CognitiveServices/accounts/{0}', variables('openAiName'))]",
+      "condition": "[not(empty(parameters('deployerPrincipalId')))]",
+      "dependsOn": [
+        "[resourceId('Microsoft.CognitiveServices/accounts', variables('openAiName'))]"
+      ],
+      "properties": {
+        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('roles').openAiUser)]",
+        "principalId": "[parameters('deployerPrincipalId')]",
+        "principalType": "[parameters('deployerPrincipalType')]"
+      }
+    },
+    {
+      "type": "Microsoft.Authorization/roleAssignments",
+      "apiVersion": "2022-04-01",
+      "name": "[guid(resourceId('Microsoft.KeyVault/vaults', variables('keyVaultName')), 'deployer', variables('roles').kvSecretsOfficer)]",
+      "scope": "[format('Microsoft.KeyVault/vaults/{0}', variables('keyVaultName'))]",
+      "condition": "[not(empty(parameters('deployerPrincipalId')))]",
+      "dependsOn": [
+        "[resourceId('Microsoft.KeyVault/vaults', variables('keyVaultName'))]"
+      ],
+      "properties": {
+        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('roles').kvSecretsOfficer)]",
+        "principalId": "[parameters('deployerPrincipalId')]",
+        "principalType": "[parameters('deployerPrincipalType')]"
+      }
+    }
+  ],
+  "outputs": {
+    "webAppName": {
+      "type": "string",
+      "value": "[variables('webAppName')]"
+    },
+    "webAppUrl": {
+      "type": "string",
+      "value": "[format('https://{0}', reference(resourceId('Microsoft.Web/sites', variables('webAppName')), '2024-04-01').defaultHostName)]"
+    },
+    "storageAccountName": {
+      "type": "string",
+      "value": "[variables('storageName')]"
+    },
+    "keyVaultName": {
+      "type": "string",
+      "value": "[variables('keyVaultName')]"
+    },
+    "openAiName": {
+      "type": "string",
+      "value": "[variables('openAiName')]"
+    },
+    "openAiEndpoint": {
+      "type": "string",
+      "value": "[reference(resourceId('Microsoft.CognitiveServices/accounts', variables('openAiName')), '2024-10-01').endpoint]"
+    },
+    "openAiDeployment": {
+      "type": "string",
+      "value": "[parameters('openAiModelName')]"
+    },
+    "speechName": {
+      "type": "string",
+      "value": "[variables('speechName')]"
+    },
+    "appServicePlanId": {
+      "type": "string",
+      "value": "[variables('planId')]"
+    }
+  }
+}

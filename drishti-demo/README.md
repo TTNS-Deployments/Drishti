@@ -6,7 +6,8 @@ low-vision viewers.
 
 ## Setup
 
-Requires Python 3 and **FFmpeg** on PATH (`ffmpeg -version` to check).
+Requires Python 3.12+. FFmpeg comes from the `imageio-ffmpeg` wheel, so nothing
+else needs installing; an `ffmpeg` on PATH (or `FFMPEG_BINARY`) is used instead if present.
 
 ```
 python3 -m venv .venv
@@ -16,8 +17,10 @@ cp .env.example .env
 
 `USE_MOCK=true` in `.env` runs the pipeline with mock descriptions and beep
 narration — no Azure keys needed. Flip it to `false` once
-`AZURE_OPENAI_*` / `AZURE_SPEECH_*` are filled in to use real GPT-5 vision
-descriptions and Azure neural TTS narration.
+`AZURE_OPENAI_*` / `AZURE_SPEECH_*` are filled in to use real GPT-5.6
+descriptions and Azure neural TTS narration. With `AZURE_OPENAI_KEY` empty,
+Describe signs in with Entra ID (`az login`), as the deployed app does with its
+managed identity.
 
 ## Usage
 
@@ -28,7 +31,31 @@ Drop a clip at `samples/input.mp4` (optionally `samples/input.srt`), then:
 .venv/bin/python3 -m pipeline.run samples/input.mp4 --srt samples/input.srt
 ```
 
-Output lands at `output/described_output.mp4`.
+Output lands at `output/described_output.mp4` (or pass `--out <path>`).
+
+## Web app
+
+`webapp/` is a Flask front end in the style of the Morpheus centralized portal:
+sign in, upload a video (optionally with an SRT), watch progress live, then play
+the result with a Described / Original switch and a clickable narration script,
+and download the described video or the narration on its own. The **Voice** page
+plays sample lines in each narrator voice and sets the one new videos use
+(stored in `_settings/voice.json` in the job storage).
+
+```
+.venv/bin/gunicorn --bind 127.0.0.1:8000 --workers 1 --threads 4 --timeout 600 webapp.wsgi:app
+```
+
+Open http://127.0.0.1:8000 and sign in with `APP_USERNAME` / `APP_PASSWORD` from `.env`.
+
+- Run **one** gunicorn worker: the job queue lives in that process (see `webapp/jobs.py`).
+  Videos are processed one at a time on a background thread.
+- `STORAGE_BACKEND=local` keeps jobs under `.localdata/`; `azure` uses Blob Storage
+  through the app's managed identity (`AZURE_STORAGE_ACCOUNT_URL`).
+- The award-winning clip (`samples/input2_short.mp4` and
+  `samples/input2_short_described.mp4`) is seeded once as the Featured showcase.
+- With `USE_MOCK=true` the whole flow works offline (canned text, beeps), and the
+  job page shows a "Mock mode" badge.
 
 ## Pipeline stages
 
@@ -38,29 +65,42 @@ Output lands at `output/described_output.mp4`.
    voice-activity model (Silero VAD, run via onnxruntime — see
    `pipeline/models/silero_vad.onnx`), so narration correctly continues under
    background music/noise and only pauses for real dialogue. If there's no
-   audio track at all, the whole video counts as one narratable window. Long
-   windows are capped and split; all scene-change frames inside a window are
-   grouped into one slot so Describe can narrate the whole stretch coherently.
-3. `pipeline/describe.py` — one budget-aware, multi-phrase narration per slot
-   (GPT-5 vision or mock), sized to how many words actually fit in that
-   slot's duration.
-4. `pipeline/narrate.py` — narration audio per slot (Azure Speech or mock
-   beep); `fit_to_duration()` speeds up (and, as a last resort, trims)
-   narration that still runs long.
-5. `pipeline/mix.py` — overlay narration onto original audio (or a silent bed,
-   if the source has no audio track), mux onto video.
+   audio track at all, the whole video counts as one narratable window. Each
+   window is padded away from dialogue, then split into **beats**: one per shot
+   (cut to cut), short shots merged, long shots split at 8 s, each beat with
+   its own frames.
+3. `pipeline/describe.py` — one request per window (Azure OpenAI GPT-5.6 through
+   the Responses API with a strict JSON schema, Gemini, or mock) returns one
+   line per beat, each within that beat's word budget (`NARRATION_DENSITY`),
+   or an empty line when nothing new happens. A line is spoken when its beat
+   starts, so it only describes what is on screen then.
+4. `pipeline/narrate.py` — narration audio per line (Azure Speech REST API or
+   mock beep). HD voices get the plain text and a temperature; AriaNeural gets
+   the chosen style. `fit_to_duration()` speeds up (and, as a last resort,
+   trims) narration that still runs long.
+5. `pipeline/mix.py` — puts all lines on one narration track at a steady
+   loudness, keeps the soundtrack at its original level and dips it 9 dB only
+   while a line plays, then limits peaks and muxes onto the video. Can also
+   write the narration alone (`--narration out.m4a`).
 6. `pipeline/run.py` — orchestrates stages 1-5 end to end; also importable as
-   `run_pipeline(video_path, srt_path=None) -> output_path`.
+   `run_pipeline(video_path, srt_path=None) -> output_path`, or
+   `run_pipeline_detailed(..., out_path=, on_progress=, narration_path=, voice=, temperature=)` which reports progress
+   and returns the narration script (used by the web app).
+
+## Deploying to Azure
+
+See [Deployment/README.md](../Deployment/README.md): one command from Cloud Shell
+deploys the web app on the shared B2 plan plus Azure OpenAI (GPT-5.6), Speech,
+Storage, Key Vault and Application Insights.
 
 ## Notes
 
 - All Azure config comes from `.env` (never commit real keys — `.env` is gitignored).
-- Mock and real modes return identical shapes from `describe_scene_sequence()`
+- Mock and real modes return identical shapes from `describe_window()`
   and `narrate()`, so nothing downstream branches on `USE_MOCK`.
 - `samples/input.srt` in this repo is a small test fixture — its timings
   don't correspond to any particular sample clip, it just exercises the
   SRT-gap code path.
-- `test_gemini_describe.py` (repo root) is a temporary, standalone validation
-  script — not part of the pipeline — for sanity-checking the timing/word-budget
-  design against a real vision model before Azure keys exist. Safe to delete
-  once `pipeline.describe._describe_real()` can be tested directly.
+- `test_gemini_describe.py` is a standalone debug script — not part of the
+  pipeline — that runs stages 1-3 and prints each beat's line against its
+  word budget, using whichever provider `.env` selects (Azure GPT-5.6 too).

@@ -1,11 +1,18 @@
-"""Orchestrates the full audio-description pipeline, stages 1-6."""
+"""Orchestrates the full audio-description pipeline, stages 1-6.
+
+run_pipeline(video_path, srt_path=None) -> output_path is the simple entry
+point (and what the CLI uses). run_pipeline_detailed() does the same work but
+also takes an output path and a progress callback, and returns the per-slot
+narration script; the web app uses it to show live progress and the result.
+"""
 
 import argparse
 import sys
 import tempfile
 from pathlib import Path
 
-from pipeline.describe import _is_rate_limit_error, describe_scene_sequence
+import config
+from pipeline.describe import _is_rate_limit_error, describe_window
 from pipeline.frames import extract_scene_frames
 from pipeline.mix import mix_and_mux
 from pipeline.narrate import fit_to_duration, narrate
@@ -15,78 +22,128 @@ from pipeline.util import get_video_duration
 OUTPUT_DIR = Path("output")
 OUTPUT_FILENAME = "described_output.mp4"
 
+CONTEXT_LINES = 12  # how many earlier lines Describe sees as context
+
+STAGES = ("Frames", "Timing", "Describe", "Narrate", "Mix", "Output")
+
+
+def _noop(event, **data):
+    pass
+
 
 def run_pipeline(video_path, srt_path=None):
     """Run the full pipeline on video_path, returning the output file path."""
+    return run_pipeline_detailed(video_path, srt_path=srt_path)["output_path"]
+
+
+def run_pipeline_detailed(video_path, srt_path=None, out_path=None, on_progress=None,
+                          narration_path=None, voice=None, temperature=None):
+    """Run the full pipeline and return a summary of what was narrated.
+
+    out_path: where to write the described video (default output/described_output.mp4).
+    narration_path: optional .m4a path for a narration-only track.
+    voice, temperature: override config.AZURE_SPEECH_VOICE / AZURE_SPEECH_HD_TEMPERATURE.
+    on_progress: optional callable(event, **data), called with
+        ("stage", index=1..6, name=...)          when a stage starts
+        ("windows", total=N)                     once timing has found N silent windows
+        ("described", index=i, lines=[...])      after each window is described (lines may be [])
+        ("warning", message=...)                 for non-fatal problems
+    Exceptions from on_progress are not caught.
+
+    Returns {"output_path", "narration_path", "video_duration", "voice",
+    "slots": [...], "warnings": [...]} where each slot is one spoken line:
+    {"start", "max_duration", "audio_duration", "text", "style", "frames", "fit"}
+    and fit is "ok", "sped_up" or "trimmed".
+    """
+    progress = on_progress or _noop
     video_path = Path(video_path)
+    out_path = Path(out_path) if out_path else OUTPUT_DIR / OUTPUT_FILENAME
+    voice = voice or config.AZURE_SPEECH_VOICE
+    warnings = []
+
+    def stage(index, message):
+        print(f"[{index}/6] {STAGES[index - 1]}: {message}")
+        progress("stage", index=index, name=STAGES[index - 1])
+
+    def warn(message):
+        print(f"      WARNING: {message}")
+        warnings.append(message)
+        progress("warning", message=message)
 
     with tempfile.TemporaryDirectory(prefix="drishti_") as tmp_dir:
         tmp_dir = Path(tmp_dir)
 
         frames_dir = tmp_dir / "frames"
-        print(f"[1/6] Frames: detecting scene changes in {video_path.name}...")
+        stage(1, f"detecting scene changes in {video_path.name}...")
         frames = extract_scene_frames(video_path, frames_dir)
         print(f"      -> found {len(frames)} scene(s)")
 
-        print("[2/6] Timing: finding silent narration windows...")
+        stage(2, "finding silent narration windows...")
         video_duration = get_video_duration(video_path)
-        slots = build_timing_slots(
+        windows = build_timing_slots(
             video_path, frames, srt_path=srt_path, video_duration=video_duration, frames_dir=frames_dir
         )
         mode = "SRT gaps" if srt_path else "detected non-speech (VAD)"
-        print(f"      -> {len(slots)} slot(s) using {mode}")
+        n_beats = sum(len(w["beats"]) for w in windows)
+        print(f"      -> {len(windows)} window(s), {n_beats} beat(s) using {mode}")
+        progress("windows", total=len(windows))
 
-        print("[3/6] Describe: generating descriptions for each slot...")
+        stage(3, "writing narration for each window...")
         narration_history = []
-        described_slots = []
-        for i, slot in enumerate(slots):
-            context = " ".join(narration_history) if narration_history else None
+        slots = []
+        for i, window in enumerate(windows):
+            context = " ".join(narration_history[-CONTEXT_LINES:]) if narration_history else None
             context_frames = []
             if i > 0:
-                context_frames.append(slots[i - 1]["frame_paths"][-1])
-            if i + 1 < len(slots):
-                context_frames.append(slots[i + 1]["frame_paths"][0])
+                context_frames.append(windows[i - 1]["frame_paths"][-1])
+            if i + 1 < len(windows):
+                context_frames.append(windows[i + 1]["frame_paths"][0])
             try:
-                slot["description"], slot["style"] = describe_scene_sequence(
-                    slot["frame_paths"], slot["max_duration"],
-                    context=context, context_frame_paths=context_frames or None,
-                )
+                lines = describe_window(window["beats"], context=context, context_frame_paths=context_frames or None)
             except Exception as exc:
                 if not _is_rate_limit_error(exc):
                     raise
-                print(
-                    f"      Describe quota exhausted after {len(described_slots)}/{len(slots)} "
-                    f"slot(s) — continuing with what's already described."
+                warn(
+                    f"Describe quota exhausted after {i}/{len(windows)} window(s); "
+                    f"continuing with what's already described."
                 )
                 break
-            narration_history.append(slot["description"])
-            described_slots.append(slot)
-            print(
-                f"      -> {slot['start']:.2f}s ({len(slot['frame_paths'])} frame(s), "
-                f"{slot['max_duration']:.2f}s available, style={slot['style']}): {slot['description']}"
-            )
+            window_slots = _place_lines(window, lines)
+            for slot in window_slots:
+                narration_history.append(slot["description"])
+                print(
+                    f"      -> {slot['start']:.2f}s ({slot['frames']} frame(s), {slot['max_duration']:.2f}s "
+                    f"available, style={slot['style']}): {slot['description']}"
+                )
+            if not window_slots:
+                print(f"      -> {window['start']:.2f}s: (left silent)")
+            slots.extend(window_slots)
+            progress("described", index=i, lines=[_public_slot(s) for s in window_slots])
 
-        if not described_slots:
-            raise RuntimeError("No slots were successfully described — nothing to narrate.")
-        slots = described_slots
+        if not slots:
+            raise RuntimeError("Nothing was narrated: no window produced a line.")
 
-        print("[4/6] Narrate: synthesizing narration audio for each slot...")
+        stage(4, f"synthesizing narration audio ({voice})...")
         audio_dir = tmp_dir / "narration"
         for i, slot in enumerate(slots):
             audio_path, duration = narrate(
-                slot["description"], audio_dir / f"slot_{i:03d}.wav", style=slot["style"]
+                slot["description"], audio_dir / f"slot_{i:03d}.wav", style=slot["style"],
+                voice=voice, temperature=temperature,
             )
+            slot["fit"] = "ok"
             if duration > slot["max_duration"]:
                 original_duration = duration
                 audio_path, duration, was_trimmed = fit_to_duration(
                     audio_path, duration, slot["max_duration"]
                 )
                 if was_trimmed:
-                    print(
-                        f"      WARNING: slot at {slot['start']:.2f}s narration "
-                        f"trimmed to fit ({original_duration:.2f}s -> {duration:.2f}s)"
+                    slot["fit"] = "trimmed"
+                    warn(
+                        f"Narration at {slot['start']:.2f}s was trimmed to fit "
+                        f"({original_duration:.2f}s -> {duration:.2f}s)"
                     )
                 else:
+                    slot["fit"] = "sped_up"
                     print(
                         f"      slot at {slot['start']:.2f}s narration sped up to fit "
                         f"({original_duration:.2f}s -> {duration:.2f}s)"
@@ -95,28 +152,74 @@ def run_pipeline(video_path, srt_path=None):
             slot["audio_duration"] = duration
         print(f"      -> {len(slots)} narration clip(s) generated")
 
-        print("[5/6] Mix: overlaying narration onto original audio...")
-        print("[6/6] Output: muxing combined audio back onto video...")
-        OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-        out_path = OUTPUT_DIR / OUTPUT_FILENAME
-        mix_and_mux(video_path, slots, out_path)
+        stage(5, "mixing narration over the soundtrack...")
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        stage(6, "muxing combined audio back onto video...")
+        mix_and_mux(video_path, slots, out_path, narration_path=narration_path)
         print(f"      -> wrote {out_path}")
 
-    return str(out_path)
+        return {
+            "output_path": str(out_path),
+            "narration_path": str(narration_path) if narration_path else None,
+            "video_duration": video_duration,
+            "voice": voice,
+            "slots": [_public_slot(s) for s in slots],
+            "warnings": warnings,
+        }
+
+
+def _place_lines(window, lines):
+    """One slot per non-empty line, starting when its beat starts. A line may
+    run on through following beats that stay silent, up to the next line or
+    the end of the window, so it rarely needs speeding up."""
+    beats = window["beats"]
+    spoken = [i for i, (text, _) in enumerate(lines) if text.strip()]
+    window_end = window["start"] + window["max_duration"]
+    slots = []
+    for n, i in enumerate(spoken):
+        beat = beats[i]
+        end = beats[spoken[n + 1]]["start"] if n + 1 < len(spoken) else window_end
+        text, style = lines[i]
+        slots.append({
+            "start": beat["start"],
+            "max_duration": max(end - beat["start"], 0.5),
+            "description": text.strip(),
+            "style": style,
+            "frames": len(beat["frames"]),
+        })
+    return slots
+
+
+def _public_slot(slot):
+    """The parts of a slot worth keeping after the temp files are gone."""
+    return {
+        "start": round(slot["start"], 3),
+        "max_duration": round(slot["max_duration"], 3),
+        "audio_duration": round(slot["audio_duration"], 3) if "audio_duration" in slot else None,
+        "text": slot.get("description", ""),
+        "style": slot.get("style"),
+        "frames": slot.get("frames", 0),
+        "fit": slot.get("fit"),
+    }
 
 
 def main():
     parser = argparse.ArgumentParser(description="Generate an audio-described version of a video.")
     parser.add_argument("video", help="Path to the input video (e.g. samples/input.mp4)")
     parser.add_argument("--srt", default=None, help="Optional path to an SRT subtitle file")
+    parser.add_argument("--out", default=None, help=f"Output path (default {OUTPUT_DIR / OUTPUT_FILENAME})")
+    parser.add_argument("--narration", default=None, help="Also write the narration alone to this .m4a path")
+    parser.add_argument("--voice", default=None, help="Azure Speech voice (default from AZURE_SPEECH_VOICE)")
     args = parser.parse_args()
 
     if args.srt and not Path(args.srt).exists():
         print(f"SRT file not found: {args.srt}", file=sys.stderr)
         sys.exit(1)
 
-    output_path = run_pipeline(args.video, srt_path=args.srt)
-    print(f"\nDone. Output: {output_path}")
+    result = run_pipeline_detailed(
+        args.video, srt_path=args.srt, out_path=args.out, narration_path=args.narration, voice=args.voice
+    )
+    print(f"\nDone. Output: {result['output_path']}")
 
 
 if __name__ == "__main__":

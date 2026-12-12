@@ -1,0 +1,7 @@
+{% macro status_chip(job) -%}
+{%- if job.status == "done" -%}<span class="status status-done" data-status>Ready</span>
+{%- elif job.status == "failed" -%}<span class="status status-failed" data-status>Failed</span>
+{%- elif job.status == "running" -%}<span class="status status-running" data-status>{% if job.stage %}{{ job.stage_name }} · {{ job.stage }}/6{% else %}Starting{% endif %}</span>
+{%- else -%}<span class="status status-queued" data-status>Queued</span>
+{%- endif -%}
+{%- endmacro %}

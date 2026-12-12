@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% block title %}Narrator voice{% endblock %}
+{% block content %}
+<p class="eyebrow">Narrator</p>
+<h1 class="page-title">Choose the narrator's voice</h1>
+<p class="page-sub">Play the same lines in each voice, then pick one. HD voices take the emotion from the words themselves, so a tense line sounds tense without any markup.</p>
+
+<section class="card current-card" aria-live="polite">
+  <span class="current-ico">{{ hex("speak", "ttbs-ico") }}</span>
+  <div class="current-text">
+    <p class="current-label">New videos use</p>
+    <p class="current-voice">
+      <strong id="current-name">{{ current_info.label }}</strong>
+      <span class="current-detail" id="current-detail">{% if current_info.hd %}expressiveness {{ "%.2f"|format(current.temperature) }}{% else %}standard voice{% endif %}</span>
+    </p>
+    <p class="hint" id="current-raw">{{ current.voice }}{% if not current.custom %} · deployment default{% endif %}</p>
+  </div>
+  <button type="button" class="ghost-btn" id="reset-voice" {% if not current.custom %}hidden{% endif %}>{{ line("refresh") }}Use the default</button>
+</section>
+
+{% if mock %}
+<p class="notice">{{ line("alert") }}Mock mode is on (USE_MOCK=true), so previews play a tone instead of a voice.</p>
+{% endif %}
+
+<div class="voices-grid">
+  <section class="card sample-card" aria-labelledby="sample-title">
+    <h2 id="sample-title" class="card-title">Sample lines</h2>
+    <div class="segmented" role="radiogroup" aria-label="Sample mood" id="sample-picker">
+      {% for s in samples %}
+      <button type="button" role="radio" aria-checked="{{ 'true' if loop.first else 'false' }}" data-text="{{ s.text }}">{{ s.label }}</button>
+      {% endfor %}
+    </div>
+    <div class="field">
+      <label for="sample-text">Text to read</label>
+      <textarea class="input plain textarea" id="sample-text" maxlength="{{ max_chars }}" rows="5" aria-describedby="sample-count">{{ samples[0].text }}</textarea>
+      <p class="hint" id="sample-count"><span id="sample-chars">0</span> / {{ max_chars }} characters. Write it the way the narration would: the voice reads the mood from it.</p>
+    </div>
+    <div class="field">
+      <label for="temperature">Expressiveness <output id="temperature-out" for="temperature">{{ "%.2f"|format(current.temperature) }}</output></label>
+      <input type="range" id="temperature" min="0" max="1" step="0.05" value="{{ current.temperature }}" aria-describedby="temperature-hint">
+      <div class="range-ends" aria-hidden="true"><span>Steady</span><span>Most feeling</span></div>
+      <p class="hint" id="temperature-hint">HD voices only. Higher sounds more animated and varies more between takes; lower is calmer and more consistent. {{ "%.1f"|format(defaults.temperature) }} is a good start.</p>
+    </div>
+    <p class="error" id="voice-error" role="alert" hidden></p>
+  </section>
+
+  <section class="card list-card" aria-labelledby="list-title">
+    <h2 id="list-title" class="card-title">Voices</h2>
+    <ul class="voice-list" id="voice-list">
+      {% for v in catalog %}
+      <li class="voice{% if v.name == current.voice %} is-current{% endif %}" data-voice="{{ v.name }}" data-label="{{ v.label }}" data-hd="{{ '1' if v.hd else '0' }}">
+        <button type="button" class="play-btn" aria-label="Play {{ v.label }}">{{ line("play", "ico-play") }}{{ line("pause", "ico-stop") }}<span class="spinner" aria-hidden="true"></span></button>
+        <div class="voice-text">
+          <p class="voice-name">{{ v.label }}
+            {% if v.hd %}<span class="tag hd">HD</span>{% else %}<span class="tag">Standard</span>{% endif %}
+            <span class="tag in-use">In use</span>
+          </p>
+          <p class="hint">{{ v.summary }}</p>
+        </div>
+        <button type="button" class="ghost-btn use-btn"><span class="lbl-use">Use this voice</span><span class="lbl-update">Save expressiveness</span></button>
+      </li>
+      {% endfor %}
+      <li class="voice custom{% if not in_catalog %} is-current{% endif %}" data-voice="{{ '' if in_catalog else current.voice }}" data-label="" data-hd="{{ '1' if (not in_catalog and current_info.hd) else '0' }}">
+        <button type="button" class="play-btn" aria-label="Play the custom voice">{{ line("play", "ico-play") }}{{ line("pause", "ico-stop") }}<span class="spinner" aria-hidden="true"></span></button>
+        <div class="voice-text">
+          <label class="voice-name" for="custom-voice">Another Azure voice <span class="tag in-use">In use</span></label>
+          <input class="input plain" id="custom-voice" type="text" spellcheck="false" autocomplete="off"
+                 placeholder="e.g. en-US-Davis:DragonHDLatestNeural" value="{{ '' if in_catalog else current.voice }}">
+          <p class="hint">Any voice name from the Azure Speech voice gallery that this region{% if speech_region %} ({{ speech_region }}){% endif %} offers.</p>
+        </div>
+        <button type="button" class="ghost-btn use-btn"><span class="lbl-use">Use this voice</span><span class="lbl-update">Save expressiveness</span></button>
+      </li>
+    </ul>
+  </section>
+</div>
+<audio id="preview-audio" preload="none"></audio>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/voices.js') }}" defer></script>{% endblock %}

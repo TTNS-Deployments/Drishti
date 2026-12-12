@@ -1,16 +1,20 @@
-"""Stage 2: decide when narration should play.
+"""Stage 2: decide when narration should play, and what each line describes.
 
 Narration goes in stretches with no dialogue — not just stretches with no
 audio at all. If an SRT is given, that's the gaps between subtitle blocks.
 Otherwise, dialogue is detected directly from the audio with a voice-activity
 model (Silero VAD via onnxruntime): this correctly keeps narrating under
 background music or ambient noise, since it looks for *speech* specifically
-rather than just "is it quiet" (a plain loudness threshold would wrongly
-treat a musical score as "not silent" and stop narrating entirely). If there's
-no audio track at all, the entire video counts as one narratable window.
-Each window can span multiple scene changes; all the frames within it are
-grouped into one slot so Describe can narrate the whole stretch as one
-coherent, paced sequence.
+rather than just "is it quiet". If there's no audio track at all, the entire
+video counts as one narratable window.
+
+Each window is padded away from the surrounding dialogue (LEAD_IN after it
+stops, TAIL_GAP before it resumes), then split into **beats**: one per scene
+(cut to cut), with very short scenes merged so a line has time to be spoken
+and long shots split into beats of at most MAX_BEAT_SECONDS, each with its own
+frames. Describe writes one line per beat (or none, if nothing new happens)
+and Narrate starts each line when its beat starts, so what's said matches
+what's on screen.
 """
 
 import math
@@ -20,10 +24,18 @@ import tempfile
 from pathlib import Path
 
 from pipeline.frames import extract_frame_at
-from pipeline.util import get_video_duration, has_audio_stream
+from pipeline.util import ffmpeg_bin, get_video_duration, has_audio_stream
 
-MIN_GAP_SECONDS = 1.5
-MAX_SLOT_DURATION = 20.0
+MIN_GAP_SECONDS = 1.5          # shortest dialogue gap worth narrating
+MAX_SLOT_DURATION = 30.0       # longest window sent to Describe in one request
+LEAD_IN_SECONDS = 0.3          # breathing room after dialogue stops
+TAIL_GAP_SECONDS = 0.5         # breathing room before dialogue resumes
+MIN_USABLE_SECONDS = 1.2       # windows shorter than this after padding are skipped
+MIN_BEAT_SECONDS = 2.5         # scenes shorter than this are merged with a neighbour
+MAX_BEAT_SECONDS = 8.0         # long shots are split into beats no longer than this
+MID_FRAME_AFTER_SECONDS = 5.0  # beats longer than this also get a frame from their middle
+MAX_FRAMES_PER_BEAT = 3
+SAME_FRAME_TOLERANCE = 0.3     # a scene frame this close to a beat start counts as its frame
 
 VAD_MODEL_PATH = Path(__file__).parent / "models" / "silero_vad.onnx"
 VAD_SAMPLE_RATE = 16000
@@ -38,15 +50,16 @@ _SRT_TIME_RE = re.compile(
 
 
 def build_timing_slots(video_path, scene_frames, srt_path=None, video_duration=None, frames_dir=None):
-    """Build ordered, non-overlapping timing slots, one per silent window.
+    """Build ordered, non-overlapping slots, one per narratable window.
 
-    video_path: path to the source video (used for audio silence detection).
+    video_path: path to the source video (used for speech detection and frames).
     scene_frames: list of (timestamp_seconds, frame_image_path) from Stage 1.
     srt_path: optional path to an SRT file.
-    frames_dir: where to write any fallback frames this stage extracts (see
-        _frames_in_window). Defaults to a throwaway temp dir if not given.
+    frames_dir: where to write the extra frames this stage extracts.
 
-    Returns: [{"start": float, "max_duration": float, "frame_paths": [str, ...]}, ...]
+    Returns: [{"start", "max_duration",
+               "beats": [{"start", "end", "frames": [path, ...]}, ...],
+               "frame_paths": [every frame of every beat, in order]}, ...]
     """
     video_path = Path(video_path)
     if video_duration is None:
@@ -60,13 +73,28 @@ def build_timing_slots(video_path, scene_frames, srt_path=None, video_duration=N
 
     slots = []
     for start, end in windows:
+        start, end = _pad_window(start, end, video_duration)
+        if end - start < MIN_USABLE_SECONDS:
+            continue
         for w_start, w_end in _split_long_window(start, end):
-            frame_paths = _frames_in_window(scene_frames, w_start, w_end, video_path, frames_dir)
-            slots.append(
-                {"start": w_start, "max_duration": w_end - w_start, "frame_paths": frame_paths}
-            )
+            beats = _beats_for_window(scene_frames, w_start, w_end, video_path, frames_dir)
+            slots.append({
+                "start": w_start,
+                "max_duration": w_end - w_start,
+                "beats": beats,
+                "frame_paths": [f for beat in beats for f in beat["frames"]],
+            })
 
     return sorted(slots, key=lambda s: s["start"])
+
+
+def _pad_window(start, end, video_duration):
+    """Keep narration off the edges of dialogue (but not off the video's own edges)."""
+    if start > 0.05:
+        start += LEAD_IN_SECONDS
+    if end < video_duration - 0.05:
+        end -= TAIL_GAP_SECONDS
+    return start, end
 
 
 def _find_silent_windows(video_path, video_duration, srt_path):
@@ -91,18 +119,68 @@ def _split_long_window(start, end):
     return [(start + i * chunk_len, start + (i + 1) * chunk_len) for i in range(n_chunks)]
 
 
-def _frames_in_window(scene_frames, start, end, video_path, frames_dir):
-    """Frames representing this window. Usually the scene-change frames that
-    fall inside it — but a long continuous shot (no cut for tens of seconds)
-    can leave a window with none, and reusing a stale frame from an earlier,
-    unrelated window would show the model a snapshot from a different moment
-    entirely. Instead, grab a fresh frame at this window's own timestamp."""
-    frames = [path for ts, path in scene_frames if start <= ts < end]
-    if not frames:
-        fallback_path = frames_dir / f"fallback_{start:.2f}.jpg"
-        extract_frame_at(video_path, start, fallback_path)
-        frames = [str(fallback_path)]
-    return frames
+def _beats_for_window(scene_frames, start, end, video_path, frames_dir):
+    """Split [start, end) into beats: at scene cuts, then long shots into parts of
+    at most MAX_BEAT_SECONDS, then too-short pieces merged with a neighbour.
+    Each beat gets the frames that show what is on screen during it."""
+    cuts = [(ts, path) for ts, path in scene_frames if start < ts < end]
+    bounds = [start] + [ts for ts, _ in cuts] + [end]
+    segments = []
+    for a, b in zip(bounds, bounds[1:]):
+        parts = max(1, math.ceil((b - a) / MAX_BEAT_SECONDS))
+        step = (b - a) / parts
+        segments += [(a + i * step, a + (i + 1) * step) for i in range(parts)]
+
+    # Merge pieces too short to narrate on their own: extend forward, and fold a
+    # short tail back into the previous beat.
+    groups, current = [], [segments[0]]
+    for seg in segments[1:]:
+        if current[-1][1] - current[0][0] < MIN_BEAT_SECONDS:
+            current.append(seg)
+        else:
+            groups.append(current)
+            current = [seg]
+    if groups and current[-1][1] - current[0][0] < MIN_BEAT_SECONDS:
+        groups[-1].extend(current)
+    else:
+        groups.append(current)
+
+    scene_frame_at = {round(ts, 3): path for ts, path in cuts}
+    beats = []
+    for group in groups:
+        frames = []
+        for seg_start, seg_end in group:
+            frames.append(_frame_for(seg_start, scene_frames, scene_frame_at, video_path, frames_dir))
+            if seg_end - seg_start > MID_FRAME_AFTER_SECONDS:
+                frames.append(_extract(video_path, (seg_start + seg_end) / 2, frames_dir))
+        beats.append({"start": group[0][0], "end": group[-1][1], "frames": _thin(frames, MAX_FRAMES_PER_BEAT)})
+    return beats
+
+
+def _frame_for(t, scene_frames, scene_frame_at, video_path, frames_dir):
+    """The scene-change frame at t if there is one, otherwise a fresh frame at t
+    (a window usually starts mid-scene, long after that scene's own frame)."""
+    if round(t, 3) in scene_frame_at:
+        return scene_frame_at[round(t, 3)]
+    for ts, path in scene_frames:
+        if abs(ts - t) <= SAME_FRAME_TOLERANCE:
+            return path
+    return _extract(video_path, t + 0.1, frames_dir)
+
+
+def _extract(video_path, t, frames_dir):
+    path = frames_dir / f"frame_{t:09.3f}.jpg"
+    if not path.exists():
+        extract_frame_at(video_path, t, path)
+    return str(path)
+
+
+def _thin(frames, limit):
+    """Keep at most `limit` frames, evenly spread, always keeping the first."""
+    if len(frames) <= limit:
+        return frames
+    step = (len(frames) - 1) / (limit - 1)
+    return [frames[round(i * step)] for i in range(limit)]
 
 
 def _fallback_scene_windows(scene_frames, video_duration):
@@ -152,7 +230,7 @@ def _extract_pcm(video_path):
     import numpy as np
 
     cmd = [
-        "ffmpeg", "-i", str(video_path),
+        ffmpeg_bin(), "-i", str(video_path),
         "-ar", str(VAD_SAMPLE_RATE), "-ac", "1", "-f", "s16le", "-",
     ]
     result = subprocess.run(cmd, capture_output=True, check=True)

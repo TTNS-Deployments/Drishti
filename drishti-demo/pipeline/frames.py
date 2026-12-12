@@ -3,6 +3,8 @@
 import subprocess
 from pathlib import Path
 
+from pipeline.util import ffmpeg_bin
+
 SCENE_THRESHOLD = 0.3
 
 
@@ -31,7 +33,7 @@ def extract_scene_frames(video_path, out_dir):
 def _detect_scene_timestamps(video_path):
     """Run ffmpeg scene-detection filter and parse scene-change timestamps."""
     cmd = [
-        "ffmpeg", "-loglevel", "info", "-i", str(video_path),
+        ffmpeg_bin(), "-loglevel", "info", "-i", str(video_path),
         "-vf", f"select='gt(scene,{SCENE_THRESHOLD})',showinfo",
         "-f", "null", "-",
     ]
@@ -51,7 +53,7 @@ def _detect_scene_timestamps(video_path):
 
 def extract_frame_at(video_path, timestamp, out_path):
     cmd = [
-        "ffmpeg", "-y", "-loglevel", "error",
+        ffmpeg_bin(), "-y", "-loglevel", "error",
         "-ss", str(timestamp), "-i", str(video_path),
         "-frames:v", "1", "-q:v", "2", str(out_path),
     ]
