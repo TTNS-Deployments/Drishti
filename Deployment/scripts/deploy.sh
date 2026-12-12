@@ -138,10 +138,12 @@ if [[ $SKIP_INFRA -eq 0 ]]; then
     exit 1
   fi
   echo "    version $VERSION"
+  # -o tsv prints each value of a list on its own line: flatten to one line before reading both values
   QUOTA="$(az cognitiveservices usage list -l "$AOAI_LOCATION" \
-    --query "[?name.value=='OpenAI.$AOAI_SKU.$MODEL'] | [0].[currentValue, limit]" -o tsv 2>/dev/null || true)"
-  if [[ -n "$QUOTA" ]]; then
-    read -r USED LIMIT <<<"$QUOTA"
+    --query "[?name.value=='OpenAI.$AOAI_SKU.$MODEL'] | [0].[currentValue, limit]" -o tsv 2>/dev/null | tr '\t\r\n' '   ' || true)"
+  USED=""; LIMIT=""
+  read -r USED LIMIT _ <<<"$QUOTA" || true
+  if [[ "$USED" =~ ^[0-9]+(\.[0-9]+)?$ && "$LIMIT" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
     FREE="$(python3 -c "print(int(float('$LIMIT') - float('$USED')))")"
     echo "    quota: ${LIMIT%.*}K tokens/min, ${FREE}K free"
     if (( FREE < CAPACITY )); then
