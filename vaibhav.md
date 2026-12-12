@@ -28,10 +28,12 @@ az account set --subscription "<subscription name or id>"
 ```bash
 cd ~ && (git clone https://github.com/TTNS-Deployments/Drishti.git 2>/dev/null || true) && cd ~/Drishti && git pull
 chmod +x Deployment/scripts/*.sh
-Deployment/scripts/deploy.sh -e demo --param appPassword='<choose a password>'
+Deployment/scripts/deploy.sh -e demo --param appPassword='Vaibhav@2026'
 ```
 
-The script ends by printing the app URL and the username (`drishti`). Sign in with the password you chose.
+The script ends by printing the app URL and the username (`drishti`). Sign in with the password `Vaibhav@2026`.
+
+> **Initial password only.** This repo is public, so change it right after the first deployment (see "Change the password" below).
 
 ## 3. After pushing new code (code only, a few minutes)
 
