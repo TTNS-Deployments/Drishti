@@ -1,0 +1,12 @@
+cd ~ && (git clone https://github.com/TTNS-Deployments/Drishti.git 2>/dev/null || true) && cd ~/Drishti && git pull
+chmod +x Deployment/scripts/*.sh
+Deployment/scripts/deploy.sh -e demo --param appPassword='Vaibhav2026'
+Already up to date.
+Using variables from Deployment/environments/demo.env
+Subscription: Microsoft Azure Sponsorship
+==> Using existing resource group Vaibhav.Chaudhary (centralindia)
+==> Checking gpt-5.6-terra (GlobalStandard, 100K tokens/min) in southindia
+    version 2026-07-09
+Traceback (most recent call last):
+  File "<string>", line 1, in <module>
+ValueError: could not convert string to float: ''
