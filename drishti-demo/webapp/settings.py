@@ -50,7 +50,8 @@ MAX_VIDEO_SECONDS = _int("MAX_VIDEO_SECONDS", 600)
 RETENTION_DAYS = _int("RETENTION_DAYS", 0)
 VIDEO_EXTENSIONS = (".mp4", ".mov", ".m4v", ".mkv", ".webm")
 
-# The award-winning sample shown on the Studio page (seeded once into storage).
+# The award-winning sample on the Studio page. Off by default: when off, a stored copy is removed at startup.
+SHOW_FEATURED = os.getenv("SHOW_FEATURED", "false").strip().lower() in ("1", "true", "yes")
 FEATURED_ORIGINAL = APP_ROOT / "samples" / "input2_short.mp4"
 FEATURED_DESCRIBED = APP_ROOT / "samples" / "input2_short_described.mp4"
 

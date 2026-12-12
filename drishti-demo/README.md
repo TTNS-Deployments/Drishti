@@ -53,7 +53,8 @@ Open http://127.0.0.1:8000 and sign in with `APP_USERNAME` / `APP_PASSWORD` from
 - `STORAGE_BACKEND=local` keeps jobs under `.localdata/`; `azure` uses Blob Storage
   through the app's managed identity (`AZURE_STORAGE_ACCOUNT_URL`).
 - The award-winning clip (`samples/input2_short.mp4` and
-  `samples/input2_short_described.mp4`) is seeded once as the Featured showcase.
+  `samples/input2_short_described.mp4`) is shown as the Featured showcase only when
+  `SHOW_FEATURED=true`. It is off by default, and a stored copy is removed when the app starts.
 - With `USE_MOCK=true` the whole flow works offline (canned text, beeps), and the
   job page shows a "Mock mode" badge.
 

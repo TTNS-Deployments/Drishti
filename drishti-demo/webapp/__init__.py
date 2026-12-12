@@ -65,9 +65,12 @@ def create_app(start_worker=True):
     storage = create_storage()
     jobs = JobManager(storage)
     try:
-        jobs.ensure_featured()
+        if settings.SHOW_FEATURED:
+            jobs.ensure_featured()
+        else:
+            jobs.remove_featured()
     except Exception:
-        log.exception("Could not seed the featured showcase")
+        log.exception("Could not update the featured showcase")
     if start_worker:
         jobs.start()
     app.extensions["drishti_jobs"] = jobs

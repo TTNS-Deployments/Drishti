@@ -216,6 +216,14 @@ class JobManager:
             log.info("Deleted %d job(s) older than %d days", len(expired), settings.RETENTION_DAYS)
         return len(expired)
 
+    def remove_featured(self):
+        """Delete the stored showcase job, if any (used when SHOW_FEATURED is off)."""
+        with self._lock:
+            if self._jobs.pop(FEATURED_ID, None) is None:
+                return False
+        self.storage.delete_prefix(FEATURED_ID)
+        return True
+
     def ensure_featured(self):
         """Seed the award-winning sample as a read-only showcase job (once)."""
         if self.featured() or not (settings.FEATURED_ORIGINAL.is_file() and settings.FEATURED_DESCRIBED.is_file()):
