@@ -90,6 +90,9 @@
   var hint = document.getElementById('player-hint');
   var radios = document.querySelectorAll('.segmented [role="radio"]');
   var baseHint = hint ? hint.textContent : '';
+  // The video download follows the soundtrack switch, and its label says which file it is.
+  var download = document.getElementById('download-video');
+  var downloadLabel = document.getElementById('download-video-label');
 
   function choose(btn, focus) {
     if (btn.getAttribute('aria-checked') === 'true') return;
@@ -105,8 +108,13 @@
       player.currentTime = time;
       if (playing) player.play().catch(function () {});
     });
+    var described = btn === radios[0];
     if (hint) {
-      hint.textContent = btn === radios[0] ? baseHint : 'Playing the original, without audio description.';
+      hint.textContent = described ? baseHint : 'Playing the original, without audio description.';
+    }
+    if (download) {
+      download.href = download.getAttribute(described ? 'data-described' : 'data-original');
+      if (downloadLabel) downloadLabel.textContent = described ? 'Described video' : 'Original video';
     }
     if (focus) btn.focus();
   }

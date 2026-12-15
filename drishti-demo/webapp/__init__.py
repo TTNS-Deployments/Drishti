@@ -337,8 +337,13 @@ def _register_routes(app, jobs, storage):
         else:
             abort(404)
         download_name = None
-        if request.args.get("download") and kind in DOWNLOAD_SUFFIXES:
-            download_name = f"{Path(job['title']).stem or 'video'}{DOWNLOAD_SUFFIXES[kind]}"
+        if request.args.get("download"):
+            if kind == "original":
+                suffix = "-original" + (Path(job["original_key"]).suffix or ".mp4")
+            else:
+                suffix = DOWNLOAD_SUFFIXES.get(kind)
+            if suffix:
+                download_name = f"{Path(job['title']).stem or 'video'}{suffix}"
         return _stream(storage, key, download_name)
 
     @app.get("/voices")

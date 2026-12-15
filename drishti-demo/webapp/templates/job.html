@@ -80,7 +80,9 @@
         <button type="button" role="radio" aria-checked="false" data-src="{{ url_for('media', job_id=job.id, kind='original') }}">Original</button>
       </div>
       <div class="download-group">
-        <a class="ghost-btn" href="{{ url_for('media', job_id=job.id, kind='described', download=1) }}">{{ line("download") }}Video</a>
+        <a class="ghost-btn" id="download-video" href="{{ url_for('media', job_id=job.id, kind='described', download=1) }}"
+           data-described="{{ url_for('media', job_id=job.id, kind='described', download=1) }}"
+           data-original="{{ url_for('media', job_id=job.id, kind='original', download=1) }}">{{ line("download") }}<span id="download-video-label">Described video</span></a>
         {% if job.has_narration %}<a class="ghost-btn" href="{{ url_for('media', job_id=job.id, kind='narration', download=1) }}" title="The narration on its own, as an audio file">{{ line("mic") }}Narration only</a>{% endif %}
         {% if job.has_summary %}<a class="ghost-btn" href="{{ url_for('media', job_id=job.id, kind='summary', download=1) }}" title="A short spoken summary of the whole video, as an audio file">{{ line("download") }}Summary audio</a>{% endif %}
       </div>
