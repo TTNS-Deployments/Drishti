@@ -8,10 +8,13 @@ narration script; the web app uses it to show live progress and the result.
 Stage 3 (Understand) looks at the whole video once, dialogue included, before
 any line is written: its story guide makes the per-pause narration aware of
 the plot and of who's who, and its summary becomes a separate spoken file.
-If it fails, the run carries on without them (with a warning).
+If it fails, the run carries on without them (with a warning). What it
+understood can also be saved as JSON (semantic_path): the people, the story
+timeline, the summary and the dialogue it read.
 """
 
 import argparse
+import json
 import sys
 import tempfile
 from pathlib import Path
@@ -22,7 +25,9 @@ from pipeline.frames import extract_scene_frames
 from pipeline.mix import mix_and_mux
 from pipeline.narrate import fit_to_duration, narrate
 from pipeline.timing import build_timing_slots
-from pipeline.understand import collect_dialogue, make_summary_audio, story_guide, understand_video
+from pipeline.understand import (
+    collect_dialogue, make_summary_audio, semantic_information, story_guide, understand_video,
+)
 from pipeline.util import get_video_duration
 
 OUTPUT_DIR = Path("output")
@@ -43,12 +48,14 @@ def run_pipeline(video_path, srt_path=None):
 
 
 def run_pipeline_detailed(video_path, srt_path=None, out_path=None, on_progress=None,
-                          narration_path=None, voice=None, temperature=None, summary_path=None):
+                          narration_path=None, voice=None, temperature=None, summary_path=None,
+                          semantic_path=None):
     """Run the full pipeline and return a summary of what was narrated.
 
     out_path: where to write the described video (default output/described_output.mp4).
     narration_path: optional .m4a path for a narration-only track.
     summary_path: optional .m4a path for a short spoken summary of the whole video.
+    semantic_path: optional .json path for what Understand found (see semantic_information()).
     voice, temperature: override config.AZURE_SPEECH_VOICE / AZURE_SPEECH_HD_TEMPERATURE.
     on_progress: optional callable(event, **data), called with
         ("stage", index=1..7, name=...)          when a stage starts
@@ -57,9 +64,10 @@ def run_pipeline_detailed(video_path, srt_path=None, out_path=None, on_progress=
         ("warning", message=...)                 for non-fatal problems
     Exceptions from on_progress are not caught.
 
-    Returns {"output_path", "narration_path", "summary_path", "summary", "dialogue_source",
-    "video_duration", "voice", "slots": [...], "warnings": [...]} where summary is the
-    summary text (None if Understand failed; summary_path is None unless written) and
+    Returns {"output_path", "narration_path", "summary_path", "semantic_path", "semantic",
+    "summary", "dialogue_source", "video_duration", "voice", "slots": [...], "warnings": [...]}
+    where summary is the summary text (None if Understand failed; summary_path and
+    semantic_path are None unless written), semantic is {"people", "story"} or None, and
     each slot is one spoken line:
     {"start", "max_duration", "audio_duration", "text", "style", "frames", "fit"}
     and fit is "ok", "sped_up" or "trimmed".
@@ -120,6 +128,15 @@ def run_pipeline_detailed(video_path, srt_path=None, out_path=None, on_progress=
         except Exception as exc:
             warn(f"Could not understand the whole video first, so the narration was written pause by pause "
                  f"and no summary was made ({_short_error(exc)}).")
+
+        semantic_written = None
+        if semantic_path and understanding:
+            try:
+                info = semantic_information(understanding, video_duration)
+                Path(semantic_path).write_text(json.dumps(info, ensure_ascii=False, indent=2), encoding="utf-8")
+                semantic_written = str(semantic_path)
+            except Exception as exc:
+                warn(f"Could not save the semantic information ({_short_error(exc)}).")
 
         stage(4, "writing narration for each window...")
         narration_history = []
@@ -209,6 +226,11 @@ def run_pipeline_detailed(video_path, srt_path=None, out_path=None, on_progress=
             "output_path": str(out_path),
             "narration_path": str(narration_path) if narration_path else None,
             "summary_path": summary_written,
+            "semantic_path": semantic_written,
+            "semantic": (
+                {"people": understanding.get("people", []), "story": understanding.get("story", [])}
+                if understanding else None
+            ),
             "summary": understanding["summary"] if understanding else None,
             "dialogue_source": understanding["dialogue_source"] if understanding else None,
             "video_duration": video_duration,
@@ -265,6 +287,7 @@ def main():
     parser.add_argument("--out", default=None, help=f"Output path (default {OUTPUT_DIR / OUTPUT_FILENAME})")
     parser.add_argument("--narration", default=None, help="Also write the narration alone to this .m4a path")
     parser.add_argument("--summary", default=None, help="Also write a spoken summary of the whole video to this .m4a path")
+    parser.add_argument("--semantic", default=None, help="Also write what was understood (people, story, summary) to this .json path")
     parser.add_argument("--voice", default=None, help="Azure Speech voice (default from AZURE_SPEECH_VOICE)")
     args = parser.parse_args()
 
@@ -274,7 +297,7 @@ def main():
 
     result = run_pipeline_detailed(
         args.video, srt_path=args.srt, out_path=args.out, narration_path=args.narration, voice=args.voice,
-        summary_path=args.summary,
+        summary_path=args.summary, semantic_path=args.semantic,
     )
     print(f"\nDone. Output: {result['output_path']}")
     if result["summary_path"]:

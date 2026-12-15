@@ -8,6 +8,7 @@ One job = one uploaded video. Its files live in storage under "<job_id>/":
     described.mp4      the result
     narration.m4a      the narration on its own
     summary.m4a        a short spoken summary of the whole video (a separate download)
+    semantic-information.json  what was understood: people, story timeline, summary, dialogue
     narration.vtt      the narration script as captions, for the player
 
 Jobs run one at a time on a single background thread: describing and
@@ -157,6 +158,8 @@ class JobManager:
             "has_narration": False,
             "has_summary": False,
             "summary": None,
+            "has_semantic": False,
+            "semantic": None,
             "error": None,
             "provider": provider_label(),
             "attempts": 0,
@@ -252,6 +255,8 @@ class JobManager:
             "has_narration": False,
             "has_summary": False,
             "summary": None,
+            "has_semantic": False,
+            "semantic": None,
             "warnings": [],
             "error": None,
             "provider": "azure",
@@ -351,18 +356,23 @@ class JobManager:
                 out = tmp / "described.mp4"
                 narration = tmp / "narration.m4a"
                 summary = tmp / "summary.m4a"
+                semantic = tmp / "semantic-information.json"
                 result = run_pipeline_detailed(
                     video, srt_path=srt, out_path=out, on_progress=on_progress, narration_path=narration,
                     voice=voice["voice"], temperature=voice["temperature"], summary_path=summary,
+                    semantic_path=semantic,
                 )
                 self.storage.put_file(f"{job_id}/described.mp4", out)
                 self.storage.put_file(f"{job_id}/narration.m4a", narration)
                 if result["summary_path"]:
                     self.storage.put_file(f"{job_id}/summary.m4a", summary)
+                if result["semantic_path"]:
+                    self.storage.put_file(f"{job_id}/semantic-information.json", semantic)
                 self.storage.put_bytes(f"{job_id}/narration.vtt", build_vtt(result["slots"]).encode("utf-8"))
                 self._update(
                     job_id, status="done", slots=result["slots"], has_narration=True,
                     has_summary=bool(result["summary_path"]), summary=result["summary"],
+                    has_semantic=bool(result["semantic_path"]), semantic=result["semantic"],
                     dialogue_source=result["dialogue_source"], finished_at=_now(),
                     processing_seconds=round(time.monotonic() - started, 1),
                 )

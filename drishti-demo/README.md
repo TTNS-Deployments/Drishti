@@ -33,7 +33,9 @@ Drop a clip at `samples/input.mp4` (optionally `samples/input.srt`), then:
 
 Output lands at `output/described_output.mp4` (or pass `--out <path>`). Add
 `--summary summary.m4a` to also get a short spoken summary of the whole video,
-and `--narration narration.m4a` for the narration on its own.
+`--semantic semantic-information.json` for what was understood about it (people,
+story timeline, summary, dialogue), and `--narration narration.m4a` for the
+narration on its own.
 
 ## Web app
 
@@ -41,7 +43,12 @@ and `--narration narration.m4a` for the narration on its own.
 sign in, upload a video (optionally with an SRT), watch progress live, then play
 the result with a Described / Original switch and a clickable narration script,
 and download the described video, the narration on its own, or a short spoken
-summary of the whole video (**Summary audio**, a separate file, never mixed into the video). The **Voice** page
+summary of the whole video (**Summary audio**, a separate file, never mixed into the video).
+Under the player, **Semantic information** shows what Drishti understood from the
+whole video before writing any line: the summary, the people (named only once the
+video names them) and a story timeline whose moments jump the player there. The
+same data downloads as `semantic-information.json`, which also holds the dialogue
+it read. The **Voice** page
 plays sample lines in each narrator voice and sets the one new videos use
 (stored in `_settings/voice.json` in the job storage).
 

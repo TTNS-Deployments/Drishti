@@ -135,6 +135,13 @@
       player.play().catch(function () {});
     });
   });
+  Array.prototype.forEach.call(document.querySelectorAll('.timeline-event'), function (event) {
+    event.addEventListener('click', function () {
+      player.currentTime = Math.max(0, Number(event.getAttribute('data-start')));
+      player.play().catch(function () {});
+      player.scrollIntoView({ block: 'center', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    });
+  });
   var current = null;
   player.addEventListener('timeupdate', function () {
     var t = player.currentTime, active = null;

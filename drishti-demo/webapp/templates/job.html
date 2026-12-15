@@ -85,6 +85,7 @@
            data-original="{{ url_for('media', job_id=job.id, kind='original', download=1) }}">{{ line("download") }}<span id="download-video-label">Described video</span></a>
         {% if job.has_narration %}<a class="ghost-btn" href="{{ url_for('media', job_id=job.id, kind='narration', download=1) }}" title="The narration on its own, as an audio file">{{ line("mic") }}Narration only</a>{% endif %}
         {% if job.has_summary %}<a class="ghost-btn" href="{{ url_for('media', job_id=job.id, kind='summary', download=1) }}" title="A short spoken summary of the whole video, as an audio file">{{ line("download") }}Summary audio</a>{% endif %}
+        {% if job.has_semantic %}<a class="ghost-btn" href="{{ url_for('media', job_id=job.id, kind='semantic', download=1) }}" title="What Drishti understood about the whole video (people, story, summary, dialogue), as a JSON file">{{ line("download") }}Semantic information</a>{% endif %}
       </div>
     </div>
     <div class="video-frame">
@@ -140,6 +141,51 @@
     {% endif %}
   </section>
 </div>
+
+{% if job.semantic and (job.summary or job.semantic.people or job.semantic.story) %}
+<section class="card semantic-card" aria-labelledby="semantic-title">
+  <div class="semantic-head">
+    <div>
+      <h2 id="semantic-title" class="card-title">Semantic information</h2>
+      <p class="hint">What Drishti understood from the whole video before writing a single line{% if job.dialogue_source == "subtitles" %}, using its pictures and subtitles{% elif job.dialogue_source == "transcript" %}, using its pictures and a transcript of the dialogue{% else %}, from its pictures{% endif %}.</p>
+    </div>
+    {% if job.has_semantic %}<a class="ghost-btn" href="{{ url_for('media', job_id=job.id, kind='semantic', download=1) }}">{{ line("download") }}JSON</a>{% endif %}
+  </div>
+  <div class="semantic-grid">
+    {% if job.summary %}
+    <div class="semantic-block">
+      <h3>Summary</h3>
+      <p>{{ job.summary }}</p>
+    </div>
+    {% endif %}
+    {% if job.semantic.people %}
+    <div class="semantic-block">
+      <h3>People</h3>
+      <ul class="people">
+        {% for person in job.semantic.people %}
+        <li>
+          <span class="person-name">{{ person.name if person.name else "Unnamed" }}</span>
+          <span class="person-desc">{{ person.description }}</span>
+          <span class="hint">First seen {{ (person.first_seen or 0)|clock }}{% if person.name and person.named_at is not none and person.named_at >= 0 %} · named at {{ person.named_at|clock }}{% endif %}</span>
+        </li>
+        {% endfor %}
+      </ul>
+    </div>
+    {% endif %}
+    {% if job.semantic.story %}
+    <div class="semantic-block">
+      <h3>Story timeline</h3>
+      <p class="hint">Select a moment to jump to it.</p>
+      <ol class="timeline">
+        {% for event in job.semantic.story %}
+        <li><button type="button" class="timeline-event" data-start="{{ event.time or 0 }}"><span class="time-chip">{{ (event.time or 0)|clock }}</span><span>{{ event.event }}</span></button></li>
+        {% endfor %}
+      </ol>
+    </div>
+    {% endif %}
+  </div>
+</section>
+{% endif %}
 {% endif %}
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('static', filename='js/job.js') }}" defer></script>{% endblock %}

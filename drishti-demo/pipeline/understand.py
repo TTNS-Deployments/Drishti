@@ -152,6 +152,41 @@ def understand_video(video_path, scene_frames, video_duration, work_dir, srt_pat
     return {**data, "dialogue": dialogue, "dialogue_source": source, "frames": len(frames)}
 
 
+def semantic_information(understanding, video_duration):
+    """What Understand found, as a plain document to save beside the job: the summary,
+    the people (a name only where the video gives one), the story timeline and the
+    dialogue it read. Times are in seconds from the start of the video."""
+    if config.USE_MOCK:
+        model = "mock"
+    elif config.DESCRIBE_PROVIDER == "gemini":
+        model = "gemini"
+    else:
+        model = config.AZURE_OPENAI_DEPLOYMENT or "azure-openai"
+    people = []
+    for p in understanding.get("people", []):
+        named_at = p.get("named_at", -1)
+        people.append({
+            "description": p.get("description", ""),
+            "name": (p.get("name") or "").strip() or None,
+            "first_seen_seconds": round(float(p.get("first_seen", 0) or 0), 2),
+            "named_at_seconds": round(float(named_at), 2) if named_at is not None and named_at >= 0 else None,
+        })
+    return {
+        "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "model": model,
+        "video_duration_seconds": round(float(video_duration), 2),
+        "frames_analysed": understanding.get("frames", 0),
+        "dialogue_source": understanding.get("dialogue_source", "none"),
+        "summary": understanding.get("summary", ""),
+        "people": people,
+        "story": [
+            {"time_seconds": round(float(e.get("time", 0) or 0), 2), "event": e.get("event", "")}
+            for e in understanding.get("story", [])
+        ],
+        "dialogue": [{"time_seconds": round(float(t), 2), "text": text} for t, text in understanding.get("dialogue", [])],
+    }
+
+
 def story_guide(understanding, start, end):
     """The part of the story guide Describe may use for the pause [start, end]:
     only what has already happened, so a line never gives away what comes later.

@@ -395,6 +395,25 @@ main:focus { outline: none; }
 .script-text { font-size: 15px; line-height: 1.55; }
 .style-chip { padding: 2px 8px; border-radius: 6px; background: rgba(240,119,28,0.13); color: var(--orange-ink); font-size: 12px; font-weight: 700; text-transform: capitalize; }
 .style-chip.warn { background: rgba(180,35,24,0.10); color: var(--danger); }
+.semantic-card { margin-top: 24px; gap: 18px; }
+.semantic-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.semantic-head .hint { margin-top: 4px; }
+.semantic-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; align-items: start; }
+.semantic-block { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.semantic-block h3 { margin: 0; font-size: 13px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.semantic-block p { margin: 0; line-height: 1.6; }
+.people, .timeline { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.people li { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: 12px; background: #F5F7FB; }
+.person-name { font-weight: 700; }
+.people .hint { font-size: 13px; }
+.timeline { gap: 4px; margin: 0 -8px; }
+.timeline-event {
+  width: 100%; display: flex; align-items: flex-start; gap: 10px; padding: 8px; text-align: left;
+  border: 1px solid transparent; border-radius: 10px; background: transparent; color: var(--ink); font: inherit; cursor: pointer;
+  transition: background .15s ease;
+}
+.timeline-event:hover { background: #F5F7FB; }
+.timeline-event:focus-visible { outline: 2px solid var(--blue, #007CC4); outline-offset: 1px; }
 
 a:focus-visible, button:focus-visible, summary:focus-visible, .video-tile:focus-visible { outline: 3px solid rgba(0,124,196,0.55); outline-offset: 3px; }
 .input:focus-visible { outline: none; }
@@ -403,6 +422,7 @@ a:focus-visible, button:focus-visible, summary:focus-visible, .video-tile:focus-
 
 @media (max-width: 960px) {
   .studio-grid, .result-grid, .feature { grid-template-columns: minmax(0, 1fr); }
+  .semantic-grid { grid-template-columns: minmax(0, 1fr); }
   .script-card { position: static; max-height: none; }
   .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
