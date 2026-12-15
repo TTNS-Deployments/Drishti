@@ -29,7 +29,7 @@ from pipeline.util import ARIA_STYLES, DEFAULT_NARRATION_STYLE, word_budget
 MAX_RETRIES = 5
 DEFAULT_RETRY_DELAY_SECONDS = 60  # used when the API doesn't tell us how long to wait
 RETRY_DELAY_BUFFER_SECONDS = 2  # small safety margin added to the API's suggested delay
-MIN_LINE_WORDS = 3  # a beat whose budget is below this gets no line
+MIN_LINE_WORDS = 4  # a beat whose budget is below this gets no line (3-word lines come out clipped)
 
 _RETRY_DELAY_RE = re.compile(r"retry[_ ]?delay['\"]?\s*[:=]\s*['\"]?(\d+(?:\.\d+)?)", re.IGNORECASE)
 _RETRY_IN_RE = re.compile(r"retry in ([\d.]+)s", re.IGNORECASE)
@@ -87,8 +87,15 @@ _SYSTEM_PROMPT = (
     "A request may include Context: the narration already spoken earlier in "
     "this video. Continue the story from there, and stay consistent about "
     "who's who: if someone was introduced as 'a young woman', keep calling her "
-    "that (or 'she' when unambiguous) rather than switching to 'the girl'. Only "
-    "introduce a new identity if the frames clearly show someone new.\n\n"
+    "that rather than switching to 'the girl'. Only introduce a new identity "
+    "if the frames clearly show someone new.\n\n"
+    "Every scene starts at a cut, and the listener cannot see what changed. "
+    "So begin each line with a noun that names its subject ('The soldier', "
+    "'A robot', 'Gloved hands'), never with he, she, they, her or his: a "
+    "pronoun after a cut points at the wrong person. Give a person a "
+    "description from the Story guide or Context only when this scene's frames "
+    "show what sets them apart (the eye device, the glasses); otherwise "
+    "describe what you can see.\n\n"
     "A request may include a Story guide, written by someone who watched the "
     "whole video: the people seen so far, what has happened so far, and the "
     "dialogue spoken just before this stretch. Use it to recognize people "

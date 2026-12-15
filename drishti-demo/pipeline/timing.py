@@ -165,15 +165,29 @@ def _beats_for_window(scene_frames, start, end, video_path, frames_dir):
         step = (b - a) / parts
         segments += [(a + i * step, a + (i + 1) * step) for i in range(parts)]
 
-    # Merge pieces too short to narrate on their own: extend forward, and fold a
-    # short tail back into the previous beat.
+    # Merge pieces too short to narrate on their own. A short piece borrows just
+    # enough time from the next one to reach MIN_BEAT_SECONDS when the rest of
+    # that next piece can still stand alone (so a 2 s shot followed by a 4 s shot
+    # gives two lines, not one line that swallows the second shot); otherwise it
+    # extends forward over the whole next piece. A short tail folds back into the
+    # previous beat. Pieces are (start, end, borrowed); a borrowed sliver adds no
+    # frame, so the line never describes the next shot early.
+    segments = [(a, b, False) for a, b in segments]
     groups, current = [], [segments[0]]
     for seg in segments[1:]:
-        if current[-1][1] - current[0][0] < MIN_BEAT_SECONDS:
-            current.append(seg)
-        else:
+        current_len = current[-1][1] - current[0][0]
+        if current_len >= MIN_BEAT_SECONDS:
             groups.append(current)
             current = [seg]
+            continue
+        need = MIN_BEAT_SECONDS - current_len
+        if (seg[1] - seg[0]) - need >= MIN_BEAT_SECONDS:
+            split = seg[0] + need
+            current.append((seg[0], split, True))
+            groups.append(current)
+            current = [(split, seg[1], False)]
+        else:
+            current.append(seg)
     if groups and current[-1][1] - current[0][0] < MIN_BEAT_SECONDS:
         groups[-1].extend(current)
     else:
@@ -183,7 +197,9 @@ def _beats_for_window(scene_frames, start, end, video_path, frames_dir):
     beats = []
     for group in groups:
         frames = []
-        for seg_start, seg_end in group:
+        for seg_start, seg_end, borrowed in group:
+            if borrowed:
+                continue
             frames.append(_frame_for(seg_start, scene_frames, scene_frame_at, video_path, frames_dir))
             if seg_end - seg_start > MID_FRAME_AFTER_SECONDS:
                 frames.append(_extract(video_path, (seg_start + seg_end) / 2, frames_dir))
