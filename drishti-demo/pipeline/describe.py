@@ -80,6 +80,13 @@ _SYSTEM_PROMPT = (
     "who's who: if someone was introduced as 'a young woman', keep calling her "
     "that (or 'she' when unambiguous) rather than switching to 'the girl'. Only "
     "introduce a new identity if the frames clearly show someone new.\n\n"
+    "A request may include a Story guide, written by someone who watched the "
+    "whole video: the people seen so far, what has happened so far, and the "
+    "dialogue spoken just before this stretch. Use it to recognize people "
+    "(and call someone by name once the guide gives the name), to follow the "
+    "plot, and to avoid repeating what was just said aloud. It never replaces "
+    "the frames: each line still describes only what its own scene shows, and "
+    "you never mention anything the guide doesn't say has happened yet.\n\n"
     "A request may also include reference frames from just before or after "
     "this stretch, labeled as reference-only. Use them only to recognize a "
     "recurring person or object across a cut (for example, whose hand is in "
@@ -134,7 +141,7 @@ def beat_budget(beat):
     return budget if budget >= MIN_LINE_WORDS else 0
 
 
-def describe_window(beats, context=None, context_frame_paths=None):
+def describe_window(beats, context=None, context_frame_paths=None, guide=None):
     """Return one (narration_text, delivery_style) per beat, in order.
     The text is "" for a beat that should stay silent.
 
@@ -142,6 +149,8 @@ def describe_window(beats, context=None, context_frame_paths=None):
     context: narration already spoken earlier in the video.
     context_frame_paths: frames from just before/after this window, passed as
         reference-only images so the model can recognize someone across a cut.
+    guide: the story guide for this stretch, from the Understand stage
+        (people, events and dialogue up to this point; never later ones).
     """
     budgets = [beat_budget(b) for b in beats]
     if not any(budgets):
@@ -149,20 +158,22 @@ def describe_window(beats, context=None, context_frame_paths=None):
     if config.USE_MOCK:
         lines = _describe_mock(beats, budgets)
     elif config.DESCRIBE_PROVIDER == "gemini":
-        lines = _describe_gemini(beats, budgets, context, context_frame_paths)
+        lines = _describe_gemini(beats, budgets, context, context_frame_paths, guide)
     else:
-        lines = _describe_real(beats, budgets, context, context_frame_paths)
+        lines = _describe_real(beats, budgets, context, context_frame_paths, guide)
     # A beat with no budget never speaks, whatever the model wrote for it.
     return [line if budget else ("", line[1]) for line, budget in zip(lines, budgets)]
 
 
-def _request_parts(beats, budgets, context, context_frame_paths):
+def _request_parts(beats, budgets, context, context_frame_paths, guide=None):
     """The user message as an ordered list of ("text", str) / ("image", path)."""
     total = sum(budgets)
     intro = (
         f"This stretch has {len(beats)} scene(s) and about {total} words of narration time in all. "
         "Write one line per scene, each within its own budget."
     )
+    if guide:
+        intro += f"\nStory guide:\n{guide}"
     if context:
         intro += f"\nContext: {context}"
     parts = [("text", intro)]
@@ -304,13 +315,13 @@ def _describe_mock(beats, budgets):
     return lines
 
 
-def _describe_real(beats, budgets, context=None, context_frame_paths=None):
+def _describe_real(beats, budgets, context=None, context_frame_paths=None, guide=None):
     """Azure OpenAI GPT-5.6 through the Responses API, with a strict JSON schema."""
     client = _get_azure_client()
     detail = config.AZURE_OPENAI_IMAGE_DETAIL
 
     content = []
-    for kind, value in _request_parts(beats, budgets, context, context_frame_paths):
+    for kind, value in _request_parts(beats, budgets, context, context_frame_paths, guide):
         if kind == "text":
             content.append({"type": "input_text", "text": value})
         else:
@@ -337,7 +348,7 @@ def _describe_real(beats, budgets, context=None, context_frame_paths=None):
     return _parse_lines(text, len(beats))
 
 
-def _describe_gemini(beats, budgets, context=None, context_frame_paths=None):
+def _describe_gemini(beats, budgets, context=None, context_frame_paths=None, guide=None):
     """Gemini fallback for local testing (DESCRIBE_PROVIDER=gemini).
     Same prompts, same budget logic, different provider."""
     from google import genai
@@ -351,7 +362,7 @@ def _describe_gemini(beats, budgets, context=None, context_frame_paths=None):
 
     parts = [
         value if kind == "text" else image_part(value)
-        for kind, value in _request_parts(beats, budgets, context, context_frame_paths)
+        for kind, value in _request_parts(beats, budgets, context, context_frame_paths, guide)
     ]
     gemini_config = types.GenerateContentConfig(
         system_instruction=_SYSTEM_PROMPT + "\n\n" + _JSON_INSTRUCTION,

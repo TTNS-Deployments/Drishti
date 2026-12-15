@@ -8,6 +8,11 @@ background music or ambient noise, since it looks for *speech* specifically
 rather than just "is it quiet". If there's no audio track at all, the entire
 video counts as one narratable window.
 
+Speech the caller already knows about (speech_spans: the word timings of the
+dialogue transcript) is cut out of those windows too, so a line shouted over
+loud music, which the voice-activity model can miss, still never gets
+narration on top of it.
+
 Each window is padded away from the surrounding dialogue (LEAD_IN after it
 stops, TAIL_GAP before it resumes), then split into **beats**: one per scene
 (cut to cut), with very short scenes merged so a line has time to be spoken
@@ -30,7 +35,8 @@ MIN_GAP_SECONDS = 1.5          # shortest dialogue gap worth narrating
 MAX_SLOT_DURATION = 30.0       # longest window sent to Describe in one request
 LEAD_IN_SECONDS = 0.3          # breathing room after dialogue stops
 TAIL_GAP_SECONDS = 0.5         # breathing room before dialogue resumes
-MIN_USABLE_SECONDS = 1.2       # windows shorter than this after padding are skipped
+MIN_USABLE_SECONDS = 2.5       # windows shorter than this after padding are skipped: room for
+                               # about four unhurried words, so no line is squeezed into a short gap
 MIN_BEAT_SECONDS = 2.5         # scenes shorter than this are merged with a neighbour
 MAX_BEAT_SECONDS = 8.0         # long shots are split into beats no longer than this
 MID_FRAME_AFTER_SECONDS = 5.0  # beats longer than this also get a frame from their middle
@@ -49,13 +55,16 @@ _SRT_TIME_RE = re.compile(
 )
 
 
-def build_timing_slots(video_path, scene_frames, srt_path=None, video_duration=None, frames_dir=None):
+def build_timing_slots(video_path, scene_frames, srt_path=None, video_duration=None, frames_dir=None,
+                       speech_spans=None):
     """Build ordered, non-overlapping slots, one per narratable window.
 
     video_path: path to the source video (used for speech detection and frames).
     scene_frames: list of (timestamp_seconds, frame_image_path) from Stage 1.
     srt_path: optional path to an SRT file.
     frames_dir: where to write the extra frames this stage extracts.
+    speech_spans: optional [(start, end), ...] of known dialogue (e.g. transcript
+        word timings), kept free of narration in addition to what is detected.
 
     Returns: [{"start", "max_duration",
                "beats": [{"start", "end", "frames": [path, ...]}, ...],
@@ -68,6 +77,8 @@ def build_timing_slots(video_path, scene_frames, srt_path=None, video_duration=N
     frames_dir.mkdir(parents=True, exist_ok=True)
 
     windows = _find_silent_windows(video_path, video_duration, srt_path)
+    if speech_spans:
+        windows = _subtract_spans(windows, speech_spans)
     if not windows:
         windows = _fallback_scene_windows(scene_frames, video_duration)
 
@@ -86,6 +97,29 @@ def build_timing_slots(video_path, scene_frames, srt_path=None, video_duration=N
             })
 
     return sorted(slots, key=lambda s: s["start"])
+
+
+def _subtract_spans(windows, spans):
+    """Cut known speech spans out of the windows, keeping pieces >= MIN_GAP_SECONDS."""
+    spans = sorted((s, e) for s, e in spans if e > s)
+    result = []
+    for start, end in windows:
+        pieces = [(start, end)]
+        for s, e in spans:
+            if e <= start or s >= end:
+                continue
+            next_pieces = []
+            for a, b in pieces:
+                if e <= a or s >= b:
+                    next_pieces.append((a, b))
+                    continue
+                if s > a:
+                    next_pieces.append((a, s))
+                if e < b:
+                    next_pieces.append((e, b))
+            pieces = next_pieces
+        result.extend((a, b) for a, b in pieces if b - a >= MIN_GAP_SECONDS)
+    return result
 
 
 def _pad_window(start, end, video_duration):

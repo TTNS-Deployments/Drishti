@@ -34,8 +34,9 @@ MEDIA_KINDS = {
     "poster": "poster.jpg",
     "captions": "narration.vtt",
     "narration": "narration.m4a",
+    "summary": "summary.m4a",
 }
-DOWNLOAD_SUFFIXES = {"described": "-described.mp4", "narration": "-narration.m4a"}
+DOWNLOAD_SUFFIXES = {"described": "-described.mp4", "narration": "-narration.m4a", "summary": "-summary.m4a"}
 
 # Voice previews call the paid Speech API: cap how often one session can ask.
 PREVIEW_LIMIT = 20

@@ -35,13 +35,13 @@
         li.classList.toggle('is-active', n === stage);
       });
 
-      // Describe (stage 3) is most of the wait, so it gets most of the bar.
-      var weights = [0.08, 0.10, 0.62, 0.12, 0.05, 0.03];
+      // Describe (stage 4) is most of the wait, so it gets most of the bar.
+      var weights = [0.07, 0.09, 0.12, 0.52, 0.12, 0.05, 0.03];
       var pct = 0;
       for (var i = 0; i < stage - 1; i++) pct += weights[i];
       var described = job.slots ? job.slots.length : 0;
       var done = job.windows_done || 0, total = job.windows_total || 0;
-      if (stage === 3 && total) pct += weights[2] * (done / total);
+      if (stage === 4 && total) pct += weights[3] * (done / total);
       bar.style.width = Math.round(pct * 100) + '%';
 
       var text;
@@ -49,10 +49,11 @@
         text = 'Waiting to start' + (job.queue_position ? ' · ' + job.queue_position + ' ahead' : '') + '…';
       } else if (stage === 1) text = 'Finding scene changes…';
       else if (stage === 2) text = 'Listening for dialogue to find the pauses…';
-      else if (stage === 3) text = total
+      else if (stage === 3) text = 'Watching and listening to the whole video…';
+      else if (stage === 4) text = total
         ? 'Writing the narration for pause ' + Math.min(done + 1, total) + ' of ' + total + '…'
         : 'Writing the narration…';
-      else if (stage === 4) text = 'Recording ' + described + ' line' + (described === 1 ? '' : 's') + ' of narration…';
+      else if (stage === 5) text = 'Recording ' + described + ' line' + (described === 1 ? '' : 's') + ' of narration…';
       else text = 'Mixing the narration into the soundtrack…';
       if (statusEl.textContent !== text) statusEl.textContent = text;
 

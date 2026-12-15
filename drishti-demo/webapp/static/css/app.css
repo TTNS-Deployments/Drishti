@@ -314,7 +314,7 @@ main:focus { outline: none; }
 
 .progress-card { margin-top: 28px; }
 .progress-head { display: flex; flex-direction: column; gap: 4px; }
-.stepper { list-style: none; margin: 8px 0 0; padding: 0; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.stepper { list-style: none; margin: 8px 0 0; padding: 0; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
 .step { position: relative; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; }
 .step::before { content: ""; position: absolute; top: 19px; left: calc(-50% + 22px); right: calc(50% + 22px); height: 3px; border-radius: 3px; background: #E3E8F1; }
 .step:first-child::before { display: none; }

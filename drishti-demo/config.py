@@ -63,4 +63,21 @@ AZURE_SPEECH_HD_TEMPERATURE = _float("AZURE_SPEECH_HD_TEMPERATURE", 0.8)
 # for the soundtrack to breathe between lines.
 NARRATION_DENSITY = min(max(_float("NARRATION_DENSITY", 0.7), 0.3), 1.0)
 
+# Understand (one pass over the whole video before narration): it writes the
+# story guide Describe uses and the spoken summary, a separate audio download.
+# Frames sampled across the whole video, and how much detail the model sees in each.
+UNDERSTAND_MAX_FRAMES = min(max(_int("UNDERSTAND_MAX_FRAMES", 32), 4), 80)
+UNDERSTAND_IMAGE_DETAIL = os.getenv("UNDERSTAND_IMAGE_DETAIL", "low").strip().lower()
+# One call per video, so a little more reasoning than the per-pause Describe calls.
+UNDERSTAND_REASONING_EFFORT = os.getenv("UNDERSTAND_REASONING_EFFORT", "medium").strip().lower()
+UNDERSTAND_MAX_OUTPUT_TOKENS = _int("UNDERSTAND_MAX_OUTPUT_TOKENS", 12000)
+# Length of the spoken summary in words (~2.5 words a second).
+SUMMARY_WORDS = min(max(_int("SUMMARY_WORDS", 150), 50), 400)
+# Transcribe the soundtrack (Azure Speech fast transcription) when no SRT is uploaded.
+TRANSCRIBE_DIALOGUE = os.getenv("TRANSCRIBE_DIALOGUE", "true").strip().lower() in ("1", "true", "yes")
+# Candidate languages of the dialogue; with several, Azure picks the main one per video.
+TRANSCRIBE_LOCALES = [
+    loc.strip() for loc in os.getenv("TRANSCRIBE_LOCALES", "en-IN,hi-IN").split(",") if loc.strip()
+]
+
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")

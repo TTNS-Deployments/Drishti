@@ -105,7 +105,7 @@
           var chip = tile.querySelector('[data-status]');
           chip.className = 'status status-' + job.status;
           chip.textContent = job.status === 'running'
-            ? (job.stage ? job.stage_name + ' · ' + job.stage + '/6' : 'Starting')
+            ? (job.stage ? job.stage_name + ' · ' + job.stage + '/' + (job.stages ? job.stages.length : 7) : 'Starting')
             : labels[job.status];
           if (job.status === 'done' || job.status === 'failed') tile.removeAttribute('data-poll');
         })
