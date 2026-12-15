@@ -59,9 +59,9 @@ Names follow the other demos: `drishti-demo-<suffix>-<type>`, suffix = `take(uni
 | `openAiLocation` | `southindia` | Must offer GPT-5.6; the pre-flight check confirms it |
 | `openAiDeploymentSku` | `GlobalStandard` | `DataZoneStandard` keeps processing inside the APAC data zone |
 | `openAiCapacity` | 100 | Thousands of tokens per minute; must fit your quota |
-| `openAiReasoningEffort` | `low` | `none` … `max`. Also an app setting (`AZURE_OPENAI_REASONING_EFFORT`) for tuning without redeploying |
-| `openAiImageDetail` | `auto` | `low` / `high` / `auto` per frame |
-| `openAiMaxOutputTokens` | 4000 | Covers reasoning and narration tokens |
+| `openAiReasoningEffort` | `medium` | `none` … `max`. Also an app setting (`AZURE_OPENAI_REASONING_EFFORT`) for tuning without redeploying |
+| `openAiImageDetail` | `high` | `low` / `high` / `auto` per frame. High for display-quality narration; `auto` is cheaper |
+| `openAiMaxOutputTokens` | 8000 | Covers reasoning and narration tokens |
 | `speechLocation`, `speechSku`, `speechVoice` | centralindia, S0, `en-US-Ava:DragonHDLatestNeural` | The default narrator. HD voices read the emotion from the text; the Voice page in the app can switch voice without redeploying. Speech must be in a region that offers HD voices (centralindia does) |
 | `speechHdTemperature` | `0.8` | HD voices only, 0.0–1.0: higher is more expressive |
 | `narrationDensity` | `0.7` | Share of each pause narration may fill, 0.3–1.0 |

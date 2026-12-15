@@ -33,7 +33,7 @@ from pipeline.util import ffmpeg_bin, get_video_duration, has_audio_stream
 
 MIN_GAP_SECONDS = 1.5          # shortest dialogue gap worth narrating
 MAX_SLOT_DURATION = 30.0       # longest window sent to Describe in one request
-LEAD_IN_SECONDS = 0.3          # breathing room after dialogue stops
+LEAD_IN_SECONDS = 0.6          # breathing room after dialogue stops, so a line never jumps on its heels
 TAIL_GAP_SECONDS = 0.5         # breathing room before dialogue resumes
 MIN_USABLE_SECONDS = 2.5       # windows shorter than this after padding are skipped: room for
                                # about four unhurried words, so no line is squeezed into a short gap

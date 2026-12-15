@@ -73,6 +73,8 @@ _SYSTEM_PROMPT = (
     "is known; what happens from beginning to end; and how it ends or what its point is. "
     "Mention the mood when the pictures and dialogue make it clear. Write flowing spoken "
     "prose: no headings, lists, markdown, quotation marks, exclamation marks or times.\n\n"
+    "Mention skin colour or ethnicity either for every main person or for none; by default, "
+    "leave it out. "
     "Stay accurate everywhere: never invent names, relationships, motives or events. When "
     "something is unclear, leave it out. If the dialogue is in another language, still "
     "write everything in English."
