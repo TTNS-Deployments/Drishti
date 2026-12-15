@@ -132,15 +132,34 @@ def _pad_window(start, end, video_duration):
 
 
 def _find_silent_windows(video_path, video_duration, srt_path):
+    has_audio = has_audio_stream(video_path)
     if srt_path and Path(srt_path).exists():
         gaps = _find_srt_gaps(srt_path, video_duration)
         if gaps:
-            return gaps
+            if not has_audio:
+                return gaps
+            # Subtitle timings are often a second off, and whispered or shouted
+            # lines can escape the voice-activity model: keep narration off
+            # anything either one marks as speech.
+            quiet = _detect_non_speech_windows(video_path)
+            return _subtract_spans(gaps, _complement(quiet, video_duration))
 
-    if not has_audio_stream(video_path):
+    if not has_audio:
         return [(0.0, video_duration)]
 
     return _detect_non_speech_windows(video_path)
+
+
+def _complement(windows, video_duration):
+    """The stretches of [0, video_duration] not covered by windows."""
+    spans, t = [], 0.0
+    for start, end in sorted(windows):
+        if start > t:
+            spans.append((t, start))
+        t = max(t, end)
+    if t < video_duration:
+        spans.append((t, video_duration))
+    return spans
 
 
 def _split_long_window(start, end):

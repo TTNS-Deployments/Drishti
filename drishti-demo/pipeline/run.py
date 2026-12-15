@@ -99,7 +99,7 @@ def run_pipeline_detailed(video_path, srt_path=None, out_path=None, on_progress=
             video_path, frames, srt_path=srt_path, video_duration=video_duration, frames_dir=frames_dir,
             speech_spans=dialogue["spans"],
         )
-        mode = "SRT gaps" if srt_path else (
+        mode = "SRT gaps + voice detection" if srt_path else (
             "detected non-speech (VAD + transcript)" if dialogue["spans"] else "detected non-speech (VAD)")
         n_beats = sum(len(w["beats"]) for w in windows)
         print(f"      -> {len(windows)} window(s), {n_beats} beat(s) using {mode}")

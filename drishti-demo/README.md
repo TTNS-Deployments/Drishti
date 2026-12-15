@@ -65,7 +65,8 @@ Open http://127.0.0.1:8000 and sign in with `APP_USERNAME` / `APP_PASSWORD` from
 
 1. `pipeline/frames.py` — extract a frame per scene change (FFmpeg scene filter).
 2. `pipeline/timing.py` — find non-dialogue windows to narrate in: SRT gaps if
-   given, else actual speech is detected directly from the audio with a
+   given (still minus any speech the voice-activity model hears, since subtitle
+   timings are often a second off), else actual speech is detected directly from the audio with a
    voice-activity model (Silero VAD, run via onnxruntime — see
    `pipeline/models/silero_vad.onnx`), so narration correctly continues under
    background music/noise and only pauses for real dialogue. If there's no
