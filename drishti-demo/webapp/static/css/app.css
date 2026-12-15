@@ -119,6 +119,21 @@ a { color: var(--blue-ink); }
 }
 .intro h1 span { color: var(--blue-ink); }
 .intro p { margin: 0; color: var(--muted); font-size: 18px; max-width: 48ch; }
+.intro-proof { display: flex; align-items: center; gap: 24px; padding-top: 8px; }
+.intro-proof .intro-chips { flex: 0 0 auto; flex-direction: column; align-items: flex-start; padding-top: 0; }
+.award { flex: 1 1 260px; max-width: 320px; margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.award a { display: block; border-radius: 10px; line-height: 0; transition: transform .25s ease, box-shadow .25s ease; }
+.award img {
+  width: 100%; height: auto; border-radius: 10px;
+  box-shadow: 0 18px 40px -18px rgba(14,27,51,0.45), 0 2px 6px rgba(14,27,51,0.08);
+}
+.award a:hover { transform: translateY(-3px); }
+.award a:focus-visible { outline: 3px solid var(--blue); outline-offset: 3px; }
+.award figcaption {
+  display: flex; flex-direction: column; gap: 2px; text-align: center;
+  font-size: 13px; font-weight: 700; color: var(--ink);
+}
+.award figcaption span { font-weight: 600; color: var(--muted); }
 .intro-chips { display: flex; flex-wrap: wrap; gap: 10px; padding-top: 8px; }
 .intro-chip {
   display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 14px 0 8px;
@@ -396,10 +411,13 @@ a:focus-visible, button:focus-visible, summary:focus-visible, .video-tile:focus-
   .stepper { grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: 18px; }
   .step:nth-child(4)::before { display: none; }
   .login-main { padding-top: 32px; gap: 36px; }
+  .intro-proof { flex-direction: column; align-items: stretch; }
+  .intro-proof .intro-chips { flex-direction: row; flex-wrap: wrap; }
+  .award { max-width: 360px; align-self: center; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
-  .feature:hover, .video-tile:hover, .cta:hover { transform: none; }
+  .feature:hover, .video-tile:hover, .cta:hover, .award a:hover { transform: none; }
 }
 
 /* ---------- Top navigation ---------- */
